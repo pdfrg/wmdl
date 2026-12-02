@@ -436,9 +436,11 @@ Hardcover, TMDB/IMDb/RT) for items that would otherwise be skipped, set
 
 **Physical media lookback:** `media_types.physical_lookback_weeks` (default 0) controls
 how many WMDL atomic weeks back to scan DVD/BluRay release dates. This is independent
-of `streaming_lookback_weeks` (per media type) which controls streaming release lookback
-for movies/TV, and `lookback_weeks` (per media type) which controls lookback for anime,
-music, and books.
+of `streaming_lookback_weeks` (per media type), which controls how many previous weeks
+of streaming releases are re-scanned (total windows = value + 1; default 1 for movies,
+8 for TV), and `lookback_weeks` (per media type) which controls lookback for anime,
+music, and books. Movie streaming discovery uses TMDB digital release dates, so a
+weekly run only surfaces titles whose digital release actually falls in the window.
 
 ### Global Options
 
@@ -698,9 +700,9 @@ with appropriate `--week` flag.
 To see all media as soon as possible after release date, set `lookback_weeks: 0`
 for all types.
 
-When decreasing the value of `lookback_weeks` (e.g. from 8 to 2) with an existing database,
-consider running `wmdl discover --lookback movie:2-8` so no releases are missed.
-This command will add all streaming movies released between 2 to 8 weeks ago to the current
+When decreasing the value of `lookback_weeks` (e.g. from 8 to 1) with an existing database,
+consider running `wmdl discover --lookback movie:1-8` so no releases are missed.
+This command will add all streaming movies released between 1 to 8 weeks ago to the current
 atomic week. Check `wmdl discover --help` for guidance. Then simply run `review` 
 and `process` as usual.
 

@@ -686,7 +686,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("media_types.movies.enabled", true)
 	v.SetDefault("media_types.movies.mode", "full")
 	v.SetDefault("media_types.movies.scrapers", []string{"dvdsreleasedates", "tmdb-discover", "flixpatrol"})
-	v.SetDefault("media_types.movies.streaming_lookback_weeks", 8)
+	v.SetDefault("media_types.movies.streaming_lookback_weeks", 1)
 	v.SetDefault("media_types.tv.enabled", true)
 	v.SetDefault("media_types.tv.mode", "full")
 	v.SetDefault("media_types.tv.scrapers", []string{"dvdsreleasedates", "tmdb-discover", "flixpatrol"})

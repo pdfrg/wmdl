@@ -26,7 +26,7 @@ func newDiscoverCmd() *cobra.Command {
 		Long: `Scrape DVD/streaming release sites, enrich with TMDB/RT data, save to database, and send notification.
 
 Lookback config keys (set in config.yaml):
-  streaming_lookback_weeks     movie/TV streaming (default 8)
+  streaming_lookback_weeks     movie streaming (default 1), TV streaming (default 8)
   physical_lookback_weeks      DVD/BluRay (default 0)
   lookback_weeks               anime (default 0)
   lookback_weeks               music (default 1)

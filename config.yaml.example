@@ -203,8 +203,10 @@ media_types:
     #   yolo          — fully automatic, no TUI, cron-friendly
     mode: "full"
     scrapers: ["dvdsreleasedates", "tmdb-discover", "flixpatrol"]
-    # Number of weeks before the physical WMDL week to search for streaming releases
-    streaming_lookback_weeks: 8
+    # Number of previous weeks of digital/streaming releases to re-scan (total
+    # windows = value + 1). Movies are discovered by their actual digital
+    # release date, not the theatrical date.
+    streaming_lookback_weeks: 1
     filter:
       # Block releases from specific origin languages
       # blocked_languages: ["hi", "te", "ta"]

@@ -96,6 +96,30 @@ func (r *Runner) processItem(ctx context.Context, item ScrapedItem, progYear, pr
 		item.Year = enrich.Year
 	}
 
+	// tmdb-discover finds movies by their digital release window, but the
+	// discover API reports the theatrical primary date. Store the true digital
+	// date from the release_dates already carried by enrichment, falling back
+	// to the end of the scanned window when it is unavailable.
+	if item.MediaType == model.MediaTypeMovie && item.Source == "tmdb-discover" &&
+		item.WindowStart != "" && item.WindowEnd != "" {
+		start, startErr := time.Parse("2006-01-02", item.WindowStart)
+		end, endErr := time.Parse("2006-01-02", item.WindowEnd)
+		switch {
+		case startErr != nil || endErr != nil:
+			item.ReleaseDate = item.WindowEnd
+		case enrich != nil && enrich.ReleaseDates != nil:
+			if d, ok := digitalReleaseInWindow(enrich.ReleaseDates, start, end); ok {
+				item.ReleaseDate = d.Format("2006-01-02")
+			} else {
+				item.ReleaseDate = item.WindowEnd
+				r.log.Debug().Str("title", item.Title).
+					Msg("tmdb-discover: no digital release in window, using window end")
+			}
+		default:
+			item.ReleaseDate = item.WindowEnd
+		}
+	}
+
 	// FlixPatrol's "new to streaming" calendar also lists theatrical
 	// premieres (studio label, no platform badge). Verify movie claims
 	// against TMDB home-release dates so theatrical-only titles are not

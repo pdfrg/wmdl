@@ -16,7 +16,8 @@ type TMDBClient struct {
 	limiter     *rate.Limiter
 }
 
-const tmdbBase = "https://api.themoviedb.org/3"
+// tmdbBase is a var (not const) so tests can point it at an httptest server.
+var tmdbBase = "https://api.themoviedb.org/3"
 
 func NewTMDBClient(apiKey, accessToken string) *TMDBClient {
 	return &TMDBClient{

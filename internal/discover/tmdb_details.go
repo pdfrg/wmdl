@@ -225,8 +225,9 @@ type TMDBDetails struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
 	} `json:"belongs_to_collection"`
-	Seasons    []TMDBTVSeason `json:"seasons,omitempty"`
-	PosterPath string         `json:"poster_path"`
+	Seasons      []TMDBTVSeason    `json:"seasons,omitempty"`
+	PosterPath   string            `json:"poster_path"`
+	ReleaseDates *TMDBReleaseDates `json:"release_dates,omitempty"`
 }
 
 func (d *TMDBDetails) DisplayTitle() string {
@@ -285,13 +286,17 @@ type TMDBReleaseDate struct {
 func (c *TMDBClient) DiscoverStreamingMovies(ctx context.Context, startDate, endDate string) ([]StreamingItem, error) {
 	u, _ := url.Parse(tmdbBase + "/discover/movie")
 	q := u.Query()
-	q.Set("primary_release_date.gte", startDate)
-	q.Set("primary_release_date.lte", endDate)
+	// Filter by the actual digital (streaming) release date, not the
+	// theatrical primary release date. Without this, a theatrical-only movie
+	// whose cinema date falls in the window is misreported as streaming.
+	q.Set("release_date.gte", startDate)
+	q.Set("release_date.lte", endDate)
+	q.Set("with_release_type", "4") // 4 = digital
 	q.Set("sort_by", "popularity.desc")
 	q.Set("vote_count.gte", "20")
 	u.RawQuery = q.Encode()
 
-	return c.discoverStream(ctx, u, "movie")
+	return c.discoverStream(ctx, u, "movie", 0)
 }
 
 func (c *TMDBClient) DiscoverStreamingTV(ctx context.Context, startDate, endDate string) ([]StreamingItem, error) {
@@ -303,13 +308,21 @@ func (c *TMDBClient) DiscoverStreamingTV(ctx context.Context, startDate, endDate
 	q.Set("vote_count.gte", "20")
 	u.RawQuery = q.Encode()
 
-	return c.discoverStream(ctx, u, "tv")
+	return c.discoverStream(ctx, u, "tv", 3)
 }
 
-func (c *TMDBClient) discoverStream(ctx context.Context, u *url.URL, mediaType string) ([]StreamingItem, error) {
+// maxDiscoverPages is a sanity guard against a runaway pagination loop.
+const maxDiscoverPages = 100
+
+// discoverStream paginates a TMDB discover endpoint. maxPages <= 0 means
+// paginate until TMDB reports the last page (bounded by maxDiscoverPages).
+func (c *TMDBClient) discoverStream(ctx context.Context, u *url.URL, mediaType string, maxPages int) ([]StreamingItem, error) {
 	var items []StreamingItem
 
-	for page := 1; page <= 3; page++ {
+	for page := 1; page <= maxDiscoverPages; page++ {
+		if maxPages > 0 && page > maxPages {
+			break
+		}
 		if err := c.limiter.Wait(ctx); err != nil {
 			return nil, err
 		}
@@ -328,14 +341,16 @@ func (c *TMDBClient) discoverStream(ctx context.Context, u *url.URL, mediaType s
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
 			return nil, fmt.Errorf("TMDB discover returned %d", resp.StatusCode)
 		}
 
 		var result TMDBDiscoverResult
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		err = json.NewDecoder(resp.Body).Decode(&result)
+		resp.Body.Close()
+		if err != nil {
 			return nil, err
 		}
 
@@ -371,6 +386,46 @@ func (c *TMDBClient) discoverStream(ctx context.Context, u *url.URL, mediaType s
 	return items, nil
 }
 
+// digitalReleaseInWindow returns the earliest digital (type 4) release date
+// that falls within [start, end] (inclusive), across all countries. When no
+// digital date lands in the window, it returns the latest digital date on or
+// before end, or false when none exists.
+func digitalReleaseInWindow(rd *TMDBReleaseDates, start, end time.Time) (time.Time, bool) {
+	if rd == nil {
+		return time.Time{}, false
+	}
+	var inWindow, beforeEnd time.Time
+	var haveIn, haveBefore bool
+	for _, c := range rd.Results {
+		for _, r := range c.ReleaseDates {
+			if r.Type != tmdbReleaseDigital {
+				continue
+			}
+			ds := r.ReleaseDate
+			if len(ds) < 10 {
+				continue
+			}
+			d, err := time.Parse("2006-01-02", ds[:10])
+			if err != nil {
+				continue
+			}
+			if !d.Before(start) && !d.After(end) {
+				if !haveIn || d.Before(inWindow) {
+					inWindow, haveIn = d, true
+				}
+				continue
+			}
+			if !d.After(end) && (!haveBefore || d.After(beforeEnd)) {
+				beforeEnd, haveBefore = d, true
+			}
+		}
+	}
+	if haveIn {
+		return inWindow, true
+	}
+	return beforeEnd, haveBefore
+}
+
 func (c *TMDBClient) GetCollection(ctx context.Context, collectionID int) (*TMDBCollection, error) {
 	if err := c.limiter.Wait(ctx); err != nil {
 		return nil, err
@@ -397,7 +452,8 @@ func (c *TMDBClient) GetCollection(ctx context.Context, collectionID int) (*TMDB
 }
 
 func (c *TMDBClient) GetMovieDetails(ctx context.Context, tmdbID int) (*TMDBDetails, error) {
-	return c.getDetails(ctx, fmt.Sprintf("%s/movie/%d", tmdbBase, tmdbID))
+	// append_to_response reuses this call to fetch release dates for free.
+	return c.getDetails(ctx, fmt.Sprintf("%s/movie/%d?append_to_response=release_dates", tmdbBase, tmdbID))
 }
 
 func (c *TMDBClient) GetTVDetails(ctx context.Context, tmdbID int) (*TMDBDetails, error) {

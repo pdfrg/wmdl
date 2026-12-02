@@ -74,6 +74,8 @@ func (t *TMDBDiscoverProvider) Scrape() ([]ScrapedItem, error) {
 				ReleaseType: model.ReleaseStreaming,
 				ReleaseDate: m.Date,
 				Source:      "tmdb-discover",
+				WindowStart: startStr,
+				WindowEnd:   endStr,
 			})
 		}
 	}
@@ -93,6 +95,8 @@ func (t *TMDBDiscoverProvider) Scrape() ([]ScrapedItem, error) {
 				ReleaseType: model.ReleaseStreaming,
 				ReleaseDate: t.Date,
 				Source:      "tmdb-discover",
+				WindowStart: startStr,
+				WindowEnd:   endStr,
 			})
 		}
 	}

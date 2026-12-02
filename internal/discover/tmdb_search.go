@@ -56,6 +56,7 @@ type TMDBEnrichment struct {
 	Networks         string // TV networks / movie studios, comma-separated (max 3)
 	CollectionID     int
 	CollectionName   string
+	ReleaseDates     *TMDBReleaseDates
 }
 
 type tmdbCandidate struct {
@@ -312,6 +313,7 @@ func (c *TMDBClient) enrichByID(ctx context.Context, tmdbID int, mediaType strin
 		}
 		if mediaType == "movie" {
 			enrich.Networks = details.StudioNames()
+			enrich.ReleaseDates = details.ReleaseDates
 		} else {
 			enrich.Networks = details.NetworkNames()
 		}

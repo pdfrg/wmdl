@@ -47,6 +47,12 @@ type ScrapedItem struct {
 	Networks        string // TV network(s) / movie studio(s), comma-separated (max 3)
 	MalID           int
 
+	// WindowStart/WindowEnd bound the 7-day window a provider actually
+	// scanned (not necessarily the program week). Used to derive the true
+	// release date for lookback-scanned streaming items.
+	WindowStart string
+	WindowEnd   string
+
 	// Book-specific fields (empty for non-book)
 	RatingsCount   int
 	ShelvingsCount int
