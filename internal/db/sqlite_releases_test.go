@@ -274,6 +274,34 @@ func TestGetPreviousAnimeWeek(t *testing.T) {
 	assert.Equal(t, 0, noWeek)
 }
 
+func TestListReleaseDatesForTitles(t *testing.T) {
+	d := openTestDB(t)
+	ctx := context.Background()
+	tid := seedTitle(t, d, ctx, "Dates")
+	other := seedTitle(t, d, ctx, "Other")
+
+	for _, e := range []*model.ReleaseEvent{
+		{TitleID: tid, Source: "a", ReleaseType: model.ReleaseStreaming, ReleaseDate: "2026-12-29", Status: model.StatusPending},
+		{TitleID: tid, Source: "b", ReleaseType: model.ReleasePhysical, ReleaseDate: "2027-01-19", Status: model.StatusRejected},
+		{TitleID: tid, Source: "c", ReleaseType: model.ReleaseStreaming, ReleaseDate: "", Status: model.StatusPending},
+		{TitleID: other, Source: "a", ReleaseType: model.ReleasePhysical, ReleaseDate: "2026-01-01", Status: model.StatusPending},
+	} {
+		_, err := d.CreateReleaseEvent(ctx, e)
+		require.NoError(t, err)
+	}
+
+	got, err := d.ListReleaseDatesForTitles(ctx, []int64{tid})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []TitleReleaseDate{
+		{TitleID: tid, ReleaseType: model.ReleaseStreaming, ReleaseDate: "2026-12-29"},
+		{TitleID: tid, ReleaseType: model.ReleasePhysical, ReleaseDate: "2027-01-19"},
+	}, got, "empty dates excluded and other titles not returned")
+
+	empty, err := d.ListReleaseDatesForTitles(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
 // Helpers
 
 func seedTitle(t *testing.T, d *DB, ctx context.Context, title string) int64 {

@@ -14,6 +14,54 @@ type EventWithTitle struct {
 	Title *model.Title
 }
 
+// TitleReleaseDate is one recorded release date for a title. Used by the
+// review TUI to show streaming/physical dates without widening the pending
+// event query.
+type TitleReleaseDate struct {
+	TitleID     int64
+	ReleaseType model.ReleaseType
+	ReleaseDate string
+}
+
+// ListReleaseDatesForTitles returns every non-empty release date recorded for
+// the given titles, across all statuses and sources.
+func (d *DB) ListReleaseDatesForTitles(ctx context.Context, titleIDs []int64) ([]TitleReleaseDate, error) {
+	if len(titleIDs) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, len(titleIDs))
+	args := make([]any, len(titleIDs))
+	for i, id := range titleIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT title_id, release_type, release_date
+		FROM release_events
+		WHERE title_id IN (`+strings.Join(placeholders, ",")+`)
+		  AND release_date <> ''
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing release dates for titles: %w", err)
+	}
+	defer rows.Close()
+
+	var out []TitleReleaseDate
+	for rows.Next() {
+		var r TitleReleaseDate
+		var releaseType string
+		if err := rows.Scan(&r.TitleID, &releaseType, &r.ReleaseDate); err != nil {
+			return nil, fmt.Errorf("scanning title release date: %w", err)
+		}
+		r.ReleaseType = model.ReleaseType(releaseType)
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating title release dates: %w", err)
+	}
+	return out, nil
+}
+
 func (d *DB) CreateReleaseEvent(ctx context.Context, e *model.ReleaseEvent) (int64, error) {
 	return d.createReleaseEvent(ctx, d.db, e)
 }

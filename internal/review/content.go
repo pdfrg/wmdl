@@ -677,6 +677,13 @@ func (t *TUI) buildRightContent(tl *model.Title, ev *model.ReleaseEvent, rw int,
 	b.WriteString("\n\n")
 	b.WriteString(tagStyle.Render(fmt.Sprintf("[%s] %s", mediaType, releaseType)))
 
+	if it != nil {
+		if dateLine := it.releaseDateLine(); dateLine != "" {
+			b.WriteString("\n")
+			b.WriteString(rtStyle.Width(rw).Render(dateLine))
+		}
+	}
+
 	if tmdbNote != "" {
 		b.WriteString("\n")
 		b.WriteString(rtStyle.Render(tmdbNote))

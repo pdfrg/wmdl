@@ -525,7 +525,9 @@ book). With no `--type`, all configured libraries are preloaded.
 ### `wmdl review`
 
 Opens a Bubble Tea TUI showing all pending releases. Approve or reject each one.
-Shows poster art, ratings, genre, and summary.
+Shows poster art, ratings, genre, and summary. For movies and TV, the detail
+pane also shows the title's streaming and physical release dates when known
+(gathered from its recorded release history).
 
 ```bash
 wmdl review                        # current pending weeks

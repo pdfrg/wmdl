@@ -104,6 +104,7 @@ func NewReviewTUIWithEvents(events []db.EventWithTitle, albumEvents []db.EventWi
 	}
 
 	t.attachFilterReasons()
+	t.attachReleaseDates()
 	t.rebuildFiltered()
 	return t, nil
 }
@@ -137,6 +138,62 @@ func (t *TUI) attachFilterReasons() {
 				it.event.Event.FilterReason = reasons.Video[it.event.Event.ID]
 			}
 		}
+	}
+}
+
+// attachReleaseDates loads each title's streaming/physical release history so
+// the detail pane can show both dates, not just the reviewed event's date.
+func (t *TUI) attachReleaseDates() {
+	if t.database == nil {
+		return
+	}
+	ids := make([]int64, 0, len(t.items))
+	seen := make(map[int64]bool, len(t.items))
+	for i := range t.items {
+		tl := t.items[i].event.Title
+		if tl == nil || seen[tl.ID] {
+			continue
+		}
+		seen[tl.ID] = true
+		ids = append(ids, tl.ID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rows, err := t.database.ListReleaseDatesForTitles(ctx, ids)
+	if err != nil {
+		return
+	}
+	byTitle := make(map[int64]map[model.ReleaseType][]string, len(ids))
+	for _, r := range rows {
+		if byTitle[r.TitleID] == nil {
+			byTitle[r.TitleID] = make(map[model.ReleaseType][]string)
+		}
+		byTitle[r.TitleID][r.ReleaseType] = append(byTitle[r.TitleID][r.ReleaseType], r.ReleaseDate)
+	}
+	for i := range t.items {
+		it := &t.items[i]
+		if it.event.Title == nil || it.event.Event == nil {
+			continue
+		}
+		ev := it.event.Event
+		byType := byTitle[it.event.Title.ID]
+		ref, refErr := time.Parse("2006-01-02", ev.ReleaseDate)
+		hasRef := refErr == nil
+
+		streaming := byType[model.ReleaseStreaming]
+		if ev.ReleaseType == model.ReleaseStreaming && ev.ReleaseDate != "" {
+			streaming = append(streaming, ev.ReleaseDate)
+		}
+		physical := byType[model.ReleasePhysical]
+		if ev.ReleaseType == model.ReleasePhysical && ev.ReleaseDate != "" {
+			physical = append(physical, ev.ReleaseDate)
+		}
+
+		it.streamingDate = pickReleaseDate(streaming, ref, hasRef, time.Now())
+		it.physicalDate = pickReleaseDate(physical, ref, hasRef, time.Now())
 	}
 }
 

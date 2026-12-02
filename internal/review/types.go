@@ -51,6 +51,11 @@ type itemState struct {
 	bookEvent  *db.EventWithBook         // for books (nil for movies/TV/music)
 	decision   decision
 
+	// streamingDate/physicalDate are the representative release dates shown in
+	// the detail pane, loaded from the title's release_events history.
+	streamingDate string
+	physicalDate  string
+
 	// Book format expansion: when a downloaded book had only one format
 	// processed, pressing `a` expands FormatPref to "both" and re-approves it
 	// so the missing format is searched. origFormatPref lets `r`/`u` undo.
@@ -107,6 +112,63 @@ func (it *itemState) filteredBanner() string {
 		reason = "below quality cutoff"
 	}
 	return warnStyle.Render("⊘ Filtered: " + reason)
+}
+
+// pickReleaseDate chooses a representative date from candidates. With a
+// reference date it picks the closest one (ties prefer the later date);
+// without one it prefers the latest date not in the future, else the earliest
+// upcoming date.
+func pickReleaseDate(candidates []string, ref time.Time, hasRef bool, now time.Time) string {
+	best := ""
+	var bestDate time.Time
+	found := false
+	for _, s := range candidates {
+		d, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			continue
+		}
+		if !found {
+			best, bestDate, found = s, d, true
+			continue
+		}
+		if hasRef {
+			curDiff := d.Sub(ref)
+			if curDiff < 0 {
+				curDiff = -curDiff
+			}
+			bestDiff := bestDate.Sub(ref)
+			if bestDiff < 0 {
+				bestDiff = -bestDiff
+			}
+			if curDiff < bestDiff || (curDiff == bestDiff && d.After(bestDate)) {
+				best, bestDate = s, d
+			}
+			continue
+		}
+		curPast := !d.After(now)
+		bestPast := !bestDate.After(now)
+		switch {
+		case curPast && !bestPast:
+			best, bestDate = s, d
+		case curPast && bestPast && d.After(bestDate):
+			best, bestDate = s, d
+		case !curPast && !bestPast && d.Before(bestDate):
+			best, bestDate = s, d
+		}
+	}
+	return best
+}
+
+// releaseDateLine formats the streaming/physical dates for the detail pane.
+func (it *itemState) releaseDateLine() string {
+	var parts []string
+	if it.streamingDate != "" {
+		parts = append(parts, "Streaming "+it.streamingDate)
+	}
+	if it.physicalDate != "" {
+		parts = append(parts, "Physical "+it.physicalDate)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (it *itemState) mediaType() model.MediaType {
