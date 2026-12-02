@@ -83,6 +83,12 @@ type Runner struct {
 	// notification can distinguish "0 items" from an actual failure.
 	failedScrapers map[string]string
 
+	// bookDrops records book items discarded during processing, keyed by
+	// source scraper and skip reason. A successful scrape whose items are all
+	// filtered out this way must not look like a broken scraper.
+	bookDropMu sync.Mutex
+	bookDrops  map[string]map[string]int
+
 	lookbackOverrides LookbackOverrides
 
 	bookClient library.BookClient
@@ -183,6 +189,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	wantBooks := len(r.mediaTypeFilters) == 0 || r.mediaTypeFilters[model.MediaTypeBook]
 
 	r.failedScrapers = make(map[string]string)
+	r.bookDropMu.Lock()
+	r.bookDrops = make(map[string]map[string]int)
+	r.bookDropMu.Unlock()
 
 	// Pre-flight healthchecks for enrichment services.
 	// Network errors are warnings (may be transient), auth failures surface in the error text.

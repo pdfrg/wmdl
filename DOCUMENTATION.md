@@ -83,6 +83,18 @@ If everything scraped belongs to a future week (nothing pending for this one), y
 a standalone "wmdl: Bookshop Pre-Population" notification instead of silence, so a
 successful scrape is never mistaken for a broken one.
 
+Book items can also be discarded during enrichment/processing (for example, a
+scraper's publication date differs from Hardcover's edition date, leaving the book
+outside the target week). Those drops are counted per source and appended to the
+source line, e.g.:
+
+```
+- bookmarks: 0 (2 found but dropped during processing: release date outside target week ×2)
+```
+
+If nothing is pending and no scraper failed, but items were dropped in processing,
+you get a standalone "wmdl: Items Dropped" notification instead of silence.
+
 ### Browser (chromedp)
 
 Some scrapers (Goodreads, Bookshop, AllMusic, FlixPatrol) require a Chrome-based browser:

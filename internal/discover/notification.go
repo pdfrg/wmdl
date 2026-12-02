@@ -119,6 +119,7 @@ func (r *Runner) sendNotification(ctx context.Context, wantMovie, wantTV, wantAn
 	}
 
 	r.markScrapeFailures(sourceCounts, sourceNotes)
+	dropNotes := r.bookDropNotes()
 
 	bsNote := r.bookshopPrePopSummary(bookItems)
 
@@ -141,6 +142,16 @@ func (r *Runner) sendNotification(ctx context.Context, wantMovie, wantTV, wantAn
 			return
 		}
 		if len(r.failedScrapers) == 0 {
+			if len(dropNotes) > 0 {
+				// Scrapers ran fine, but every book item was discarded during
+				// processing. Report it so a silent zero is explainable.
+				msg := "No new releases pending — book items were dropped during processing:\n"
+				msg += formatSourceNotes(dropNotes)
+				if err := r.notify.Send("wmdl: Items Dropped", msg, 5); err != nil {
+					r.log.Warn().Err(err).Msg("notification failed")
+				}
+				return
+			}
 			r.log.Debug().Msg("no pending events to notify about")
 			return
 		}
@@ -171,6 +182,8 @@ func (r *Runner) sendNotification(ctx context.Context, wantMovie, wantTV, wantAn
 
 	for _, l := range labels {
 		if note, ok := sourceNotes[l]; ok {
+			fmt.Fprintf(&sb, "\n- %s: %d (%s)", l, sourceCounts[l], note)
+		} else if note, ok := dropNotes[l]; ok {
 			fmt.Fprintf(&sb, "\n- %s: %d (%s)", l, sourceCounts[l], note)
 		} else {
 			fmt.Fprintf(&sb, "\n- %s: %d", l, sourceCounts[l])
@@ -361,6 +374,21 @@ func (r *Runner) bookshopPrePopSummary(items []ScrapedItem) string {
 	}
 	return fmt.Sprintf("%d scraped today, stored under %s (reviewable in a future week)",
 		total, stored)
+}
+
+// formatSourceNotes renders a sorted bullet list of per-source notes.
+func formatSourceNotes(notes map[string]string) string {
+	labels := make([]string, 0, len(notes))
+	for l := range notes {
+		labels = append(labels, l)
+	}
+	sort.Strings(labels)
+
+	var sb strings.Builder
+	for _, l := range labels {
+		fmt.Fprintf(&sb, "\n\t%s: %s", l, notes[l])
+	}
+	return sb.String()
 }
 
 // markScrapeFailures annotates source counts whose provider did not scrape

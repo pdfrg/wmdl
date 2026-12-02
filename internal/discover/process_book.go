@@ -153,7 +153,7 @@ func (r *Runner) processBookItem(ctx context.Context, item ScrapedItem, progYear
 				imageURL = hcResult.ImageURL
 			}
 		}
-		if !strings.Contains(item.Source, "bookshop") {
+		if shouldUseEnrichedReleaseDate(item.Source) {
 			if hcResult.ReleaseDate != "" {
 				releaseDate = hcResult.ReleaseDate
 			} else if olResult != nil && olResult.ReleaseDate != "" {
@@ -179,7 +179,7 @@ func (r *Runner) processBookItem(ctx context.Context, item ScrapedItem, progYear
 		if imageURL == "" && olResult.ImageURL != "" {
 			imageURL = olResult.ImageURL
 		}
-		if olResult.ReleaseDate != "" {
+		if shouldUseEnrichedReleaseDate(item.Source) && olResult.ReleaseDate != "" {
 			releaseDate = olResult.ReleaseDate
 		}
 		if olResult.ReleaseYear > 0 {
@@ -252,6 +252,7 @@ func (r *Runner) processBookItem(ctx context.Context, item ScrapedItem, progYear
 	if releaseDate == "" {
 		r.log.Info().Str("book", item.Title).Str("author", item.ArtistName).
 			Msg("no release date available from enrichment, skipping")
+		r.recordBookDrop(item, bookDropNoReleaseDate)
 		return nil
 	}
 
@@ -278,6 +279,7 @@ func (r *Runner) processBookItem(ctx context.Context, item ScrapedItem, progYear
 			r.log.Info().Str("book", item.Title).Str("date", releaseDate).
 				Str("window", fmt.Sprintf("%s – %s", scrapeStart.Format("Jan 2"), scrapeEnd.Format("Jan 2"))).
 				Msg("not in target week, skipping")
+			r.recordBookDrop(item, bookDropOutOfTargetWeek)
 			return nil
 		}
 	}
@@ -714,6 +716,62 @@ func (r *Runner) mergeBookEventGroup(ctx context.Context, tx *sql.Tx, entries []
 		}
 	}
 	return merged
+}
+
+const (
+	bookDropNoReleaseDate   = "no release date"
+	bookDropOutOfTargetWeek = "release date outside target week"
+)
+
+// shouldUseEnrichedReleaseDate reports whether Hardcover/Open Library may
+// override the release date supplied by the scraper. Sources with an
+// authoritative publication date (bookshop, bookmarks) keep their own date:
+// enrichment often returns the original or another region's edition date,
+// which can push an item that belongs to the target week out of it entirely.
+func shouldUseEnrichedReleaseDate(source string) bool {
+	return !strings.Contains(source, "bookshop") && !strings.Contains(source, "bookmarks")
+}
+
+// recordBookDrop tracks a book item discarded during processing, keyed by
+// source scraper and skip reason. Notifications use this to distinguish a
+// successful scrape that yielded nothing from a broken one.
+func (r *Runner) recordBookDrop(item ScrapedItem, reason string) {
+	r.bookDropMu.Lock()
+	defer r.bookDropMu.Unlock()
+	if r.bookDrops == nil {
+		r.bookDrops = make(map[string]map[string]int)
+	}
+	for _, source := range strings.Split(item.Source, ",") {
+		source = strings.TrimSpace(source)
+		if source == "" {
+			continue
+		}
+		if r.bookDrops[source] == nil {
+			r.bookDrops[source] = make(map[string]int)
+		}
+		r.bookDrops[source][reason]++
+	}
+}
+
+// bookDropNotes summarizes processing-time book drops per source label, in the
+// same form used by notification source annotations.
+func (r *Runner) bookDropNotes() map[string]string {
+	r.bookDropMu.Lock()
+	defer r.bookDropMu.Unlock()
+
+	notes := make(map[string]string, len(r.bookDrops))
+	for source, reasons := range r.bookDrops {
+		total := 0
+		parts := make([]string, 0, len(reasons))
+		for reason, n := range reasons {
+			total += n
+			parts = append(parts, fmt.Sprintf("%s ×%d", reason, n))
+		}
+		sort.Strings(parts)
+		notes[sourceDisplayName(source, model.MediaTypeBook)] = fmt.Sprintf(
+			"%d found but dropped during processing: %s", total, strings.Join(parts, ", "))
+	}
+	return notes
 }
 
 func (r *Runner) bookTargetWeekFrom(year, week int) (int, int) {

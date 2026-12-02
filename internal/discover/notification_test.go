@@ -375,3 +375,63 @@ func TestSendNotificationSectionsFromPendingEvents(t *testing.T) {
 	}
 	mockNotifier.AssertExpectations(t)
 }
+
+func TestSendNotificationAnnotatesDroppedBooks(t *testing.T) {
+	d := openTestDB(t)
+	ctx := context.Background()
+
+	// One pending movie so the run takes the normal notification path.
+	titleID, err := d.UpsertTitle(ctx, &model.Title{
+		TmdbID: 401, Title: "Pending Movie", Year: 2026, MediaType: model.MediaTypeMovie,
+	})
+	require.NoError(t, err)
+	_, err = d.CreateReleaseEvent(ctx, &model.ReleaseEvent{
+		TitleID: titleID, Source: "tmdb-discover", Status: model.StatusPending,
+		ISOYear: 2026, ISOWeek: 49,
+	})
+	require.NoError(t, err)
+
+	mockNotifier := &notifier.MockNotifier{}
+	mockNotifier.On("Send", "wmdl: New Releases", mock.Anything, 5).Return(nil).Once()
+
+	r := &Runner{
+		log:            zerolog.Nop(),
+		cfg:            notificationTestConfig(),
+		db:             d,
+		notify:         mockNotifier,
+		failedScrapers: map[string]string{},
+	}
+	r.recordBookDrop(ScrapedItem{Source: "bookmarks"}, bookDropOutOfTargetWeek)
+	r.recordBookDrop(ScrapedItem{Source: "goodreads_blog,bookmarks"}, bookDropOutOfTargetWeek)
+
+	r.sendNotification(ctx, true, true, true, true, true, nil, 2026, 49)
+
+	msg := mockNotifier.Calls[0].Arguments.String(1)
+	assert.Contains(t, msg, "bookmarks: 0 (2 found but dropped during processing: release date outside target week ×2)")
+	assert.Contains(t, msg, "goodreads blog: 0 (1 found but dropped during processing: release date outside target week ×1)")
+	mockNotifier.AssertExpectations(t)
+}
+
+func TestSendNotificationDroppedBooksOnlyStillNotifies(t *testing.T) {
+	d := openTestDB(t)
+	ctx := context.Background()
+
+	mockNotifier := &notifier.MockNotifier{}
+	mockNotifier.On("Send", "wmdl: Items Dropped", mock.Anything, 5).Return(nil).Once()
+
+	r := &Runner{
+		log:            zerolog.Nop(),
+		cfg:            notificationTestConfig(),
+		db:             d,
+		notify:         mockNotifier,
+		failedScrapers: map[string]string{},
+	}
+	r.recordBookDrop(ScrapedItem{Source: "bookmarks"}, bookDropOutOfTargetWeek)
+
+	r.sendNotification(ctx, true, true, true, true, true, nil, 2026, 49)
+
+	msg := mockNotifier.Calls[0].Arguments.String(1)
+	assert.Contains(t, msg, "No new releases pending")
+	assert.Contains(t, msg, "bookmarks: 1 found but dropped during processing: release date outside target week ×1")
+	mockNotifier.AssertExpectations(t)
+}

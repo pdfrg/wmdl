@@ -354,3 +354,40 @@ func TestMergeBookItemsIdempotent(t *testing.T) {
 	mergeBookItems(a, c)
 	assert.Equal(t, merged, a.Notes)
 }
+
+func TestShouldUseEnrichedReleaseDate(t *testing.T) {
+	tests := []struct {
+		source string
+		want   bool
+	}{
+		{"bookmarks", false},
+		{"bookshop", false},
+		{"goodreads_blog,bookmarks", false},
+		{"bookshop,bookmarks", false},
+		{"goodreads_blog", true},
+		{"goodreads", true},
+		{"", true},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, shouldUseEnrichedReleaseDate(tt.source), "source=%q", tt.source)
+	}
+}
+
+func TestBookDropNotes(t *testing.T) {
+	r := &Runner{}
+	r.recordBookDrop(ScrapedItem{Source: "bookmarks"}, bookDropOutOfTargetWeek)
+	r.recordBookDrop(ScrapedItem{Source: "goodreads_blog,bookmarks"}, bookDropOutOfTargetWeek)
+	r.recordBookDrop(ScrapedItem{Source: "bookmarks"}, bookDropNoReleaseDate)
+
+	notes := r.bookDropNotes()
+	assert.Equal(t, "3 found but dropped during processing: no release date ×1, release date outside target week ×2",
+		notes["bookmarks"])
+	assert.Equal(t, "1 found but dropped during processing: release date outside target week ×1",
+		notes["goodreads blog"])
+	assert.NotContains(t, notes, "bookshop")
+}
+
+func TestBookDropNotesEmpty(t *testing.T) {
+	r := &Runner{}
+	assert.Empty(t, r.bookDropNotes())
+}
