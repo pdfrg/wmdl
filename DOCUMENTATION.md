@@ -441,6 +441,15 @@ of streaming releases are re-scanned (total windows = value + 1; default 1 for m
 8 for TV), and `lookback_weeks` (per media type) which controls lookback for anime,
 music, and books. Movie streaming discovery uses TMDB digital release dates, so a
 weekly run only surfaces titles whose digital release actually falls in the window.
+Two movie-only settings refine that:
+
+- `media_types.movies.max_age_years` (default 1, 0 = no limit) ignores titles
+  whose original release is older than that many years. Without it, catalog
+  re-releases (old films newly added to a streaming service, often in one
+  country) are indistinguishable from new releases.
+- `media_types.movies.region` (empty = any country) restricts TMDB digital
+  matching to one ISO 3166-1 country (e.g. `US`). Leave empty to keep
+  international streaming premieres.
 
 ### Global Options
 

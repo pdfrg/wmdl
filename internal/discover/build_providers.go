@@ -83,6 +83,16 @@ func (r *Runner) buildProviders(wantMovie, wantTV, wantAnime, wantMusic, wantBoo
 						case "tmdb-discover":
 							tmdb := NewTMDBDiscoverProvider(r.tmdb)
 							tmdb.SetMediaTypeFilter(mt)
+							if mt == model.MediaTypeMovie {
+								tmdb.SetRegion(r.cfg.MediaTypes.Movies.Region)
+								if age := r.cfg.MediaTypes.Movies.MaxAgeYears; age > 0 {
+									year := r.targetYear
+									if !r.hasTargetWeek {
+										year = time.Now().Year()
+									}
+									tmdb.SetMinReleaseYear(year - age)
+								}
+							}
 							if r.hasTargetWeek {
 								tmdb.SetWeekRange(sy, sw)
 							}

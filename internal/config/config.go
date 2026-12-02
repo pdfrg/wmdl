@@ -233,6 +233,8 @@ type MovieConfig struct {
 	Mode                   string        `mapstructure:"mode"`
 	Scrapers               []string      `mapstructure:"scrapers"`
 	StreamingLookbackWeeks int           `mapstructure:"streaming_lookback_weeks"`
+	MaxAgeYears            int           `mapstructure:"max_age_years"`
+	Region                 string        `mapstructure:"region"`
 	Filter                 ContentFilter `mapstructure:"filter"`
 }
 
@@ -609,6 +611,14 @@ func (c *Config) Validate() error {
 	if c.MediaTypes.Movies.StreamingLookbackWeeks < 0 {
 		errs = append(errs, "media_types.movies.streaming_lookback_weeks must be >= 0")
 	}
+	if c.MediaTypes.Movies.MaxAgeYears < 0 {
+		errs = append(errs, "media_types.movies.max_age_years must be >= 0")
+	}
+	if region := strings.ToUpper(c.MediaTypes.Movies.Region); region != "" {
+		if len(region) != 2 || region[0] < 'A' || region[0] > 'Z' || region[1] < 'A' || region[1] > 'Z' {
+			errs = append(errs, "media_types.movies.region must be a 2-letter ISO 3166-1 code (or empty for any country)")
+		}
+	}
 	if c.MediaTypes.TV.StreamingLookbackWeeks < 0 {
 		errs = append(errs, "media_types.tv.streaming_lookback_weeks must be >= 0")
 	}
@@ -687,6 +697,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("media_types.movies.mode", "full")
 	v.SetDefault("media_types.movies.scrapers", []string{"dvdsreleasedates", "tmdb-discover", "flixpatrol"})
 	v.SetDefault("media_types.movies.streaming_lookback_weeks", 1)
+	v.SetDefault("media_types.movies.max_age_years", 1)
+	v.SetDefault("media_types.movies.region", "")
 	v.SetDefault("media_types.tv.enabled", true)
 	v.SetDefault("media_types.tv.mode", "full")
 	v.SetDefault("media_types.tv.scrapers", []string{"dvdsreleasedates", "tmdb-discover", "flixpatrol"})

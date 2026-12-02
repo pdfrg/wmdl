@@ -283,7 +283,7 @@ type TMDBReleaseDate struct {
 	Type          int    `json:"type"`
 }
 
-func (c *TMDBClient) DiscoverStreamingMovies(ctx context.Context, startDate, endDate string) ([]StreamingItem, error) {
+func (c *TMDBClient) DiscoverStreamingMovies(ctx context.Context, startDate, endDate, region string, minReleaseYear int) ([]StreamingItem, error) {
 	u, _ := url.Parse(tmdbBase + "/discover/movie")
 	q := u.Query()
 	// Filter by the actual digital (streaming) release date, not the
@@ -292,6 +292,14 @@ func (c *TMDBClient) DiscoverStreamingMovies(ctx context.Context, startDate, end
 	q.Set("release_date.gte", startDate)
 	q.Set("release_date.lte", endDate)
 	q.Set("with_release_type", "4") // 4 = digital
+	// Drop catalog re-releases: TMDB records old films newly added to a
+	// streaming service (often in a single country) as a fresh digital date.
+	if minReleaseYear > 0 {
+		q.Set("primary_release_date.gte", fmt.Sprintf("%d-01-01", minReleaseYear))
+	}
+	if region != "" {
+		q.Set("region", strings.ToUpper(region))
+	}
 	q.Set("sort_by", "popularity.desc")
 	q.Set("vote_count.gte", "20")
 	u.RawQuery = q.Encode()

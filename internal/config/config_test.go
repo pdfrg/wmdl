@@ -290,6 +290,9 @@ func TestValidateLookbacks(t *testing.T) {
 		{"tv_streaming_negative", func(cfg *Config) { cfg.MediaTypes.TV.StreamingLookbackWeeks = -1 }, "tv.streaming_lookback_weeks"},
 		{"physical_negative", func(cfg *Config) { cfg.MediaTypes.PhysicalLookbackWeeks = -1 }, "physical_lookback_weeks"},
 		{"anime_negative", func(cfg *Config) { cfg.MediaTypes.Anime.LookbackWeeks = -1 }, "anime.lookback_weeks"},
+		{"movies_max_age_negative", func(cfg *Config) { cfg.MediaTypes.Movies.MaxAgeYears = -1 }, "movies.max_age_years"},
+		{"movies_region_too_long", func(cfg *Config) { cfg.MediaTypes.Movies.Region = "USA" }, "movies.region"},
+		{"movies_region_non_alpha", func(cfg *Config) { cfg.MediaTypes.Movies.Region = "U1" }, "movies.region"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -308,6 +311,15 @@ func TestValidateLookbacks(t *testing.T) {
 		err := cfg.Validate()
 		assert.ErrorContains(t, err, "books.lookback_weeks")
 	})
+}
+
+func TestValidateMovieRegion(t *testing.T) {
+	cfg := validConfig()
+	cfg.MediaTypes.Movies.Region = "us"
+	assert.NoError(t, cfg.Validate(), "lowercase region is valid (normalized when used)")
+
+	cfg.MediaTypes.Movies.Region = ""
+	assert.NoError(t, cfg.Validate(), "empty region means any country")
 }
 
 func TestValidateBooks(t *testing.T) {

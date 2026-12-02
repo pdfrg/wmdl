@@ -29,9 +29,9 @@ func TestDiscoverStreamingMoviesQueryAndPagination(t *testing.T) {
 		assert.Equal(t, "2026-11-18", q.Get("release_date.gte"))
 		assert.Equal(t, "2026-11-24", q.Get("release_date.lte"))
 		assert.Equal(t, "4", q.Get("with_release_type"))
-		assert.Empty(t, q.Get("primary_release_date.gte"))
+		assert.Equal(t, "2025-01-01", q.Get("primary_release_date.gte"), "catalog age floor")
 		assert.Empty(t, q.Get("primary_release_date.lte"))
-		assert.Empty(t, q.Get("region"), "no region: any-country digital releases")
+		assert.Equal(t, "US", q.Get("region"), "region normalized to uppercase")
 		assert.Equal(t, "popularity.desc", q.Get("sort_by"))
 		assert.Equal(t, "20", q.Get("vote_count.gte"))
 
@@ -49,7 +49,7 @@ func TestDiscoverStreamingMoviesQueryAndPagination(t *testing.T) {
 	withTMDBBase(t, srv.URL)
 
 	c := NewTMDBClient("test-key", "")
-	items, err := c.DiscoverStreamingMovies(context.Background(), "2026-11-18", "2026-11-24")
+	items, err := c.DiscoverStreamingMovies(context.Background(), "2026-11-18", "2026-11-24", "us", 2025)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"1", "2"}, pages, "paginate until total_pages")
@@ -57,6 +57,21 @@ func TestDiscoverStreamingMoviesQueryAndPagination(t *testing.T) {
 	assert.Equal(t, "Digital Movie", items[0].Title)
 	assert.Equal(t, 2026, items[0].Year)
 	assert.Equal(t, "movie", items[0].MediaType)
+}
+
+func TestDiscoverStreamingMoviesWithoutRegionOrAgeFloor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		assert.Empty(t, q.Get("primary_release_date.gte"), "0 disables the age floor")
+		assert.Empty(t, q.Get("region"), "empty region keeps any-country matching")
+		_ = json.NewEncoder(w).Encode(map[string]any{"page": 1, "total_pages": 1, "results": []any{}})
+	}))
+	defer srv.Close()
+	withTMDBBase(t, srv.URL)
+
+	c := NewTMDBClient("test-key", "")
+	_, err := c.DiscoverStreamingMovies(context.Background(), "2026-11-18", "2026-11-24", "", 0)
+	require.NoError(t, err)
 }
 
 func TestDiscoverStreamingTVKeepsPageCap(t *testing.T) {

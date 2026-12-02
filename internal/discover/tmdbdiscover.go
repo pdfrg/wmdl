@@ -14,6 +14,8 @@ type TMDBDiscoverProvider struct {
 	targetWeek      int
 	hasTargetWeek   bool
 	mediaTypeFilter model.MediaType
+	region          string
+	minReleaseYear  int
 }
 
 var (
@@ -39,6 +41,18 @@ func (t *TMDBDiscoverProvider) SetWeekRange(year, week int) {
 	t.hasTargetWeek = true
 }
 
+// SetRegion restricts TMDB digital release matching to one ISO 3166-1
+// country. Empty means any country.
+func (t *TMDBDiscoverProvider) SetRegion(region string) {
+	t.region = region
+}
+
+// SetMinReleaseYear drops titles whose original release is older than the
+// given year. 0 disables the floor.
+func (t *TMDBDiscoverProvider) SetMinReleaseYear(year int) {
+	t.minReleaseYear = year
+}
+
 func (t *TMDBDiscoverProvider) Scrape() ([]ScrapedItem, error) {
 	var streamTue time.Time
 
@@ -61,7 +75,7 @@ func (t *TMDBDiscoverProvider) Scrape() ([]ScrapedItem, error) {
 
 	// Discover movies
 	if t.mediaTypeFilter == "" || t.mediaTypeFilter == model.MediaTypeMovie {
-		movies, err := t.client.DiscoverStreamingMovies(ctx, startStr, endStr)
+		movies, err := t.client.DiscoverStreamingMovies(ctx, startStr, endStr, t.region, t.minReleaseYear)
 		if err != nil {
 			return nil, fmt.Errorf("discovering streaming movies: %w", err)
 		}

@@ -207,6 +207,13 @@ media_types:
     # windows = value + 1). Movies are discovered by their actual digital
     # release date, not the theatrical date.
     streaming_lookback_weeks: 1
+    # Only include movies whose original release is at most this many years
+    # old (0 = no limit). Prevents catalog re-releases (old films newly added
+    # to a streaming service) from appearing as new releases.
+    max_age_years: 1
+    # ISO 3166-1 country code to match digital releases in (e.g. "US").
+    # Empty = any country.
+    region: ""
     filter:
       # Block releases from specific origin languages
       # blocked_languages: ["hi", "te", "ta"]
