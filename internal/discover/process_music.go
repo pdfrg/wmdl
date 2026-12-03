@@ -227,5 +227,5 @@ func (r *Runner) processMusicItem(ctx context.Context, item ScrapedItem, progYea
 }
 
 func artistNamesMatch(a, b string) bool {
-	return normalizeText(a) == normalizeText(b)
+	return normalizeArtistName(a) == normalizeArtistName(b)
 }

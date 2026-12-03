@@ -3,11 +3,15 @@ package discover
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,19 +24,170 @@ const mbBase = "https://musicbrainz.org/ws/2"
 
 // MBClient handles MusicBrainz API lookups with rate limiting.
 type MBClient struct {
-	baseURL   string
-	client    *http.Client
-	lastReq   time.Time
-	mu        sync.Mutex
-	userAgent string
+	baseURL     string
+	client      *http.Client
+	lastReq     time.Time
+	mu          sync.Mutex
+	userAgent   string
+	minInterval time.Duration // minimum gap between requests
+	retryBase   time.Duration // base delay for exponential backoff
+	maxRetries  int
 }
 
 func NewMBClient() *MBClient {
 	return &MBClient{
-		baseURL:   mbBase,
-		client:    &http.Client{Timeout: 10 * time.Second},
-		userAgent: "wmdl/0.1.0 (https://github.com/pdfrg/wmdl)",
+		baseURL:     mbBase,
+		client:      &http.Client{Timeout: 20 * time.Second},
+		userAgent:   "wmdl/0.1.0 (https://github.com/pdfrg/wmdl)",
+		minInterval: 1100 * time.Millisecond,
+		retryBase:   1 * time.Second,
+		maxRetries:  4,
 	}
+}
+
+// mbHTTPError is returned when MusicBrainz responds with a non-200 status.
+type mbHTTPError struct {
+	statusCode int
+	status     string
+	body       string
+}
+
+func (e *mbHTTPError) Error() string {
+	if e.body == "" {
+		return "musicbrainz returned " + e.status
+	}
+	return fmt.Sprintf("musicbrainz returned %s: %s", e.status, e.body)
+}
+
+func retryableStatus(code int) bool {
+	return code == http.StatusTooManyRequests || code >= 500
+}
+
+// getJSON performs a rate-limited GET and decodes the JSON response. Transient
+// failures (network errors, 429, 5xx) are retried with exponential backoff and
+// Retry-After support; MusicBrainz returns 503 under load, and treating that as
+// an empty result silently loses otherwise valid matches.
+func (c *MBClient) getJSON(ctx context.Context, u string, dst any) error {
+	attempts := c.maxRetries
+	if attempts < 1 {
+		attempts = 1
+	}
+
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		c.rateLimit()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("User-Agent", c.userAgent)
+		req.Header.Set("Accept", "application/json")
+
+		resp, err := c.client.Do(req)
+		if err != nil {
+			lastErr = err
+			if attempt == attempts || ctx.Err() != nil {
+				break
+			}
+			if err := c.waitBackoff(ctx, attempt, ""); err != nil {
+				return lastErr
+			}
+			continue
+		}
+
+		body, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			if attempt == attempts || ctx.Err() != nil {
+				break
+			}
+			if err := c.waitBackoff(ctx, attempt, ""); err != nil {
+				return lastErr
+			}
+			continue
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			lastErr = &mbHTTPError{
+				statusCode: resp.StatusCode,
+				status:     resp.Status,
+				body:       strings.TrimSpace(string(body)),
+			}
+			if !retryableStatus(resp.StatusCode) || attempt == attempts {
+				return lastErr
+			}
+			if err := c.waitBackoff(ctx, attempt, resp.Header.Get("Retry-After")); err != nil {
+				return lastErr
+			}
+			continue
+		}
+
+		if err := json.Unmarshal(body, dst); err != nil {
+			return fmt.Errorf("decoding musicbrainz response: %w", err)
+		}
+		return nil
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("musicbrainz request failed")
+	}
+	return lastErr
+}
+
+// waitBackoff sleeps before the next retry, honoring Retry-After when present.
+func (c *MBClient) waitBackoff(ctx context.Context, attempt int, retryAfter string) error {
+	base := c.retryBase
+	if base <= 0 {
+		base = 2 * time.Second
+	}
+	delay := base << (attempt - 1)
+	if maxDelay := 30 * time.Second; delay > maxDelay {
+		delay = maxDelay
+	}
+	if delay > 0 {
+		delay += time.Duration(rand.Int64N(int64(delay/4) + 1))
+	}
+	if ra, ok := parseRetryAfter(retryAfter); ok && ra > delay {
+		delay = ra
+	}
+	if delay > 60*time.Second {
+		delay = 60 * time.Second
+	}
+	if delay <= 0 {
+		return nil
+	}
+
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func parseRetryAfter(v string) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs < 0 {
+			secs = 0
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		d := time.Until(t)
+		if d < 0 {
+			d = 0
+		}
+		return d, true
+	}
+	return 0, false
 }
 
 // mbArtistResult represents search results for an artist.
@@ -142,22 +297,9 @@ func (c *MBClient) SearchArtist(ctx context.Context, artistName string) (*MBArti
 	query := url.QueryEscape(fmt.Sprintf(`artist:"%s"`, sanitizeLucene(artistName)))
 	u := fmt.Sprintf("%s/artist/?query=%s&fmt=json&limit=5", c.baseURL, query)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("mb artist search: %w", err)
-	}
-	defer resp.Body.Close()
-
 	var result mbArtistResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("decoding mb response: %w", err)
+	if err := c.getJSON(ctx, u, &result); err != nil {
+		return nil, fmt.Errorf("mb artist search: %w", err)
 	}
 
 	if len(result.Artists) == 0 {
@@ -178,19 +320,6 @@ func (c *MBClient) GetArtist(ctx context.Context, mbid string) (*MBArtistDetail,
 	c.rateLimit()
 
 	u := fmt.Sprintf("%s/artist/%s?inc=tags+genres+ratings+annotation+url-rels+aliases&fmt=json", c.baseURL, mbid)
-
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("mb artist detail: %w", err)
-	}
-	defer resp.Body.Close()
 
 	var raw struct {
 		ID             string `json:"id"`
@@ -227,8 +356,8 @@ func (c *MBClient) GetArtist(ctx context.Context, mbid string) (*MBArtistDetail,
 			} `json:"url,omitempty"`
 		} `json:"relations,omitempty"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, fmt.Errorf("decoding mb artist detail: %w", err)
+	if err := c.getJSON(ctx, u, &raw); err != nil {
+		return nil, fmt.Errorf("mb artist detail: %w", err)
 	}
 
 	det := &MBArtistDetail{
@@ -278,10 +407,11 @@ func (c *MBClient) GetArtist(ctx context.Context, mbid string) (*MBArtistDetail,
 //     (parenthetical/bracket suffixes and trailing dates stripped, slashes
 //     spaced out) and the artist name before a conjunction (e.g. "&");
 //   - fallback: only reached when the primary pass finds no plausible match.
-//     Adds artist variants (leading "The" dropped, internal spaces joined for
-//     word-squashed MB names like "Trashcan Sinatras", the name after a
-//     conjunction like "GA-20"), and for titles shaped "Composer: Work" also
-//     searches the work title alone under both the performer and the composer.
+//     Adds artist variants (comma-separated co-credits, "and"/"&" folds, the
+//     first artist before a conjunction, leading "The" dropped, internal spaces
+//     joined for word-squashed MB names like "Trashcan Sinatras", bracketed
+//     aliases stripped), and for titles shaped "Composer: Work" also searches
+//     the work title alone under both the performer and the composer.
 func (c *MBClient) SearchReleaseGroup(ctx context.Context, albumTitle, artistName string, year int, albumType string) (*MBReleaseGroupResult, error) {
 	cleanTitle := cleanQueryTitle(albumTitle)
 	firstArtist := firstArtistName(artistName)
@@ -327,15 +457,24 @@ func (c *MBClient) SearchReleaseGroup(ctx context.Context, albumTitle, artistNam
 		}
 	}
 
-	candidates := c.searchReleaseGroups(ctx, releaseGroupQueries, titles, artists, fbTitles, fbArtists, albumTitle, artistName, year, albumType)
+	candidates, searchErr := c.searchReleaseGroups(ctx, releaseGroupQueries, titles, artists, fbTitles, fbArtists, albumTitle, artistName, year, albumType)
 	if best := c.pickBestReleaseGroup(candidates, albumTitle, artistName, year, albumType); best != nil {
 		return best, nil
 	}
 
 	// Fall back to the release field, which can surface release-group titles
 	// that index slightly differently than their releases.
-	candidates = c.searchReleaseGroups(ctx, releaseFieldQueries, titles, artists, fbTitles, fbArtists, albumTitle, artistName, year, albumType)
-	return c.pickBestReleaseGroup(candidates, albumTitle, artistName, year, albumType), nil
+	candidates, relErr := c.searchReleaseGroups(ctx, releaseFieldQueries, titles, artists, fbTitles, fbArtists, albumTitle, artistName, year, albumType)
+	if best := c.pickBestReleaseGroup(candidates, albumTitle, artistName, year, albumType); best != nil {
+		return best, nil
+	}
+	if searchErr != nil {
+		return nil, searchErr
+	}
+	if relErr != nil {
+		return nil, relErr
+	}
+	return nil, nil
 }
 
 type queryBuilder func(title, artist string) []string
@@ -343,7 +482,7 @@ type queryBuilder func(title, artist string) []string
 // searchReleaseGroups builds the ordered query list (primary pairs first,
 // fallback variants after) and accumulates candidates until a plausible match
 // is found, so the common case makes a single rate-limited API call.
-func (c *MBClient) searchReleaseGroups(ctx context.Context, build queryBuilder, titles, artists, fbTitles, fbArtists []string, albumTitle, artistName string, year int, albumType string) []*MBReleaseGroupResult {
+func (c *MBClient) searchReleaseGroups(ctx context.Context, build queryBuilder, titles, artists, fbTitles, fbArtists []string, albumTitle, artistName string, year int, albumType string) ([]*MBReleaseGroupResult, error) {
 	var queries []string
 	for _, t := range titles {
 		for _, a := range artists {
@@ -382,7 +521,7 @@ func (c *MBClient) SearchReleaseGroupByAlbum(ctx context.Context, albumTitle str
 		queries = append(queries, fmt.Sprintf(`releasegroup:"%s"`, sanitizeLucene(cleanTitle)))
 	}
 
-	candidates := c.searchAllCandidates(ctx, queries, albumTitle, "", year, "")
+	candidates, err := c.searchAllCandidates(ctx, queries, albumTitle, "", year, "")
 	if best := c.pickBestReleaseGroup(candidates, albumTitle, "", year, ""); best != nil {
 		return best, nil
 	}
@@ -392,8 +531,17 @@ func (c *MBClient) SearchReleaseGroupByAlbum(ctx context.Context, albumTitle str
 	if cleanTitle != albumTitle {
 		relQueries = append(relQueries, fmt.Sprintf(`release:"%s"`, sanitizeLucene(cleanTitle)))
 	}
-	candidates = c.searchAllCandidates(ctx, relQueries, albumTitle, "", year, "")
-	return c.pickBestReleaseGroup(candidates, albumTitle, "", year, ""), nil
+	candidates, relErr := c.searchAllCandidates(ctx, relQueries, albumTitle, "", year, "")
+	if best := c.pickBestReleaseGroup(candidates, albumTitle, "", year, ""); best != nil {
+		return best, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if relErr != nil {
+		return nil, relErr
+	}
+	return nil, nil
 }
 
 func releaseGroupQueries(albumTitle, artistName string) []string {
@@ -408,43 +556,39 @@ func releaseFieldQueries(albumTitle, artistName string) []string {
 // It stops early once a query yields a candidate that scores as a plausible
 // match, so the common case (a specific query hitting on the first try) makes
 // a single rate-limited API call.
-func (c *MBClient) searchAllCandidates(ctx context.Context, queries []string, albumTitle, artistName string, year int, albumType string) []*MBReleaseGroupResult {
+func (c *MBClient) searchAllCandidates(ctx context.Context, queries []string, albumTitle, artistName string, year int, albumType string) ([]*MBReleaseGroupResult, error) {
 	var candidates []*MBReleaseGroupResult
+	var lastErr error
 	for _, q := range queries {
 		results, err := c.searchReleaseGroupsOnce(ctx, q)
 		if err != nil {
-			// Network/API error — try next fallback
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+			// A retryable HTTP error means MusicBrainz is still unavailable
+			// after backoff; more fallback queries would just fail the same way.
+			var httpErr *mbHTTPError
+			if errors.As(err, &httpErr) && retryableStatus(httpErr.statusCode) {
+				break
+			}
+			// Try the next fallback rather than losing the whole search.
 			continue
 		}
 		candidates = append(candidates, results...)
 		if c.pickBestReleaseGroup(candidates, albumTitle, artistName, year, albumType) != nil {
-			break
+			return candidates, nil
 		}
 	}
-	return candidates
+	return candidates, lastErr
 }
 
 func (c *MBClient) searchReleaseGroupsOnce(ctx context.Context, query string) ([]*MBReleaseGroupResult, error) {
-	c.rateLimit()
-
 	u := fmt.Sprintf("%s/release-group/?query=%s&fmt=json&limit=10", c.baseURL, url.QueryEscape(query))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("mb release group search: %w", err)
-	}
-	defer resp.Body.Close()
-
 	var result mbReleaseGroupResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("decoding mb response: %w", err)
+	if err := c.getJSON(ctx, u, &result); err != nil {
+		return nil, fmt.Errorf("mb release group search: %w", err)
 	}
 
 	results := make([]*MBReleaseGroupResult, 0, len(result.ReleaseGroups))
@@ -695,13 +839,44 @@ func composerWork(title string) (composer, work string, ok bool) {
 var (
 	leadingTheRe       = regexp.MustCompile(`^The\s+`)
 	afterConjunctionRe = regexp.MustCompile(`^\s*.*?\s*(?:&|feat\.|ft\.|with|vs\.|\+|/)\s*(.+?)\s*$`)
+	artistAliasRe      = regexp.MustCompile(`\s*(?:\[[^\]]*\]|\([^)]*\))\s*$`)
+	andConjunctionRe   = regexp.MustCompile(`(?i)\s+and\s+`)
 )
+
+// stripArtistAlias removes trailing bracketed aliases from a scraped artist name,
+// e.g. "Дельфин [Dolphin]" → "Дельфин". Scrapers append these to disambiguate,
+// but MusicBrainz credits the canonical name only.
+func stripArtistAlias(name string) string {
+	for {
+		stripped := strings.TrimSpace(artistAliasRe.ReplaceAllString(name, ""))
+		if stripped == name || stripped == "" {
+			return name
+		}
+		name = stripped
+	}
+}
+
+// normalizeArtistName prepares an artist name for comparison: it strips trailing
+// aliases, normalizes text, and treats "and" and "&" as equivalent so scraped
+// names like "Jason Boland and the Stragglers" match MusicBrainz's
+// "Jason Boland & the Stragglers".
+func normalizeArtistName(s string) string {
+	s = stripArtistAlias(s)
+	s = normalizeText(s)
+	s = andConjunctionRe.ReplaceAllString(s, " & ")
+	return strings.Join(strings.Fields(s), " ")
+}
 
 // artistQueryVariants returns deterministic variants of a scraped artist name
 // to probe in MusicBrainz queries and match verification:
 //   - the raw name and the name before a conjunction (existing behavior);
 //   - the name after a conjunction, e.g. "GA-20" from "Charlie Musselwhite & GA-20";
 //   - the name with a leading "The" dropped, covering bands indexed without it;
+//   - the first comma-separated artist, e.g. "Benny the Butcher" from
+//     "Benny the Butcher, Fuego Base & Black Soprano Family";
+//   - the artist before an "and" conjunction, e.g. "Dale Watson" from
+//     "Dale Watson and His Lonestars";
+//   - a trailing bracketed alias stripped, e.g. "Дельфин" from "Дельфин [Dolphin]";
 //   - the last token (surname/distinctive word), which resolves word-joined
 //     MusicBrainz names like "Trashcan Sinatras" from "The Trash Can Sinatras".
 //
@@ -720,6 +895,20 @@ func artistQueryVariants(name string) []string {
 	}
 	add(name)
 	add(firstArtistName(name))
+	if stripped := stripArtistAlias(name); stripped != strings.TrimSpace(name) {
+		add(stripped)
+		add(firstArtistName(stripped))
+	}
+	// Commas separate co-credited artists more often than they appear inside
+	// a single act's name, so probe the first artist as a fallback.
+	if i := strings.Index(name, ","); i > 0 {
+		add(name[:i])
+	}
+	// "Dale Watson and His Lonestars" is credited as "Dale Watson" in
+	// MusicBrainz; probe the name before a spelled-out conjunction too.
+	if loc := andConjunctionRe.FindStringIndex(name); loc != nil {
+		add(name[:loc[0]])
+	}
 	if m := afterConjunctionRe.FindStringSubmatch(name); len(m) == 2 {
 		add(strings.TrimSpace(m[1]))
 	}
@@ -741,7 +930,7 @@ func namesEquivalent(a, b string) bool {
 	if artistNamesMatch(a, b) {
 		return true
 	}
-	squash := func(s string) string { return strings.Join(strings.Fields(normalizeText(s)), "") }
+	squash := func(s string) string { return strings.Join(strings.Fields(normalizeArtistName(s)), "") }
 	return squash(a) == squash(b)
 }
 
@@ -883,26 +1072,11 @@ func normalizeText(s string) string {
 // GetReleaseGroupDetail fetches detailed info about a release group including
 // rating, tags, and genres.
 func (c *MBClient) GetReleaseGroupDetail(ctx context.Context, mbid string) (*MBReleaseGroupResult, error) {
-	c.rateLimit()
-
 	u := fmt.Sprintf("%s/release-group/%s?inc=tags+genres+ratings+artist-credits&fmt=json", c.baseURL, mbid)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("mb release group detail: %w", err)
-	}
-	defer resp.Body.Close()
-
 	var detail mbReleaseGroupDetail
-	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
-		return nil, fmt.Errorf("decoding mb detail: %w", err)
+	if err := c.getJSON(ctx, u, &detail); err != nil {
+		return nil, fmt.Errorf("mb release group detail: %w", err)
 	}
 
 	var artistMBID, artistName string
@@ -937,14 +1111,24 @@ func (c *MBClient) GetReleaseGroupDetail(ctx context.Context, mbid string) (*MBR
 	return result, nil
 }
 
-// rateLimit ensures at most 1 request per second to MusicBrainz.
+// rateLimit enforces the minimum gap between requests (MusicBrainz asks for
+// at most 1 req/s). A small random jitter avoids sending requests in lockstep
+// with other clients, which otherwise triggers 503s under load.
 func (c *MBClient) rateLimit() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	interval := c.minInterval
+	if interval <= 0 {
+		c.lastReq = time.Now()
+		return
+	}
+	if jitter := interval / 5; jitter > 0 {
+		interval += time.Duration(rand.Int64N(int64(jitter) + 1))
+	}
 	elapsed := time.Since(c.lastReq)
-	if elapsed < time.Second {
-		time.Sleep(time.Second - elapsed)
+	if elapsed < interval {
+		time.Sleep(interval - elapsed)
 	}
 	c.lastReq = time.Now()
 }

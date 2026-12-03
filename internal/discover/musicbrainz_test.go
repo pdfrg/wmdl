@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestArtistNamesMatch(t *testing.T) {
@@ -200,6 +203,85 @@ func TestSearchReleaseGroup_EmptyResults(t *testing.T) {
 	}
 }
 
+func TestArtistQueryVariants_ExtendedSeparators(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"Benny the Butcher, Fuego Base & Black Soprano Family", "Benny the Butcher"},
+		{"Erland Cooper, Freya Goldmark, BBC Scottish Symphony Orchestra & Janne Nisonen", "Erland Cooper"},
+		{"Dale Watson and His Lonestars", "Dale Watson"},
+		{"Дельфин [Dolphin]", "Дельфин"},
+	}
+	for _, tt := range tests {
+		got := artistQueryVariants(tt.in)
+		if !slices.Contains(got, tt.want) {
+			t.Errorf("artistQueryVariants(%q) = %v, want it to contain %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestSearchReleaseGroup_RetriesTransient503(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n <= 2 {
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{
+			"release-groups": [
+				{"id":"u2-1","title":"Carnaval de Luz","score":100,"primary-type":"Album","first-release-date":"2026-11-12","artist-credit":[{"name":"U2","artist":{"id":"a1"}}]}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	mb := NewMBClient()
+	mb.baseURL = srv.URL
+	mb.minInterval = 0
+	mb.retryBase = time.Millisecond
+
+	got, err := mb.SearchReleaseGroup(context.Background(), "Carnaval de Luz", "U2", 2026, "lp")
+	if err != nil {
+		t.Fatalf("SearchReleaseGroup: %v", err)
+	}
+	if got == nil || got.MBID != "u2-1" {
+		t.Fatalf("expected match after retrying 503s, got %+v", got)
+	}
+	if calls != 3 {
+		t.Errorf("expected 3 HTTP calls (2 failures + success), got %d", calls)
+	}
+}
+
+func TestSearchReleaseGroup_ReturnsErrorWhen503Persists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "0")
+		http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	mb := NewMBClient()
+	mb.baseURL = srv.URL
+	mb.minInterval = 0
+	mb.retryBase = time.Millisecond
+	mb.maxRetries = 2
+
+	got, err := mb.SearchReleaseGroup(context.Background(), "Carnaval de Luz", "U2", 2026, "lp")
+	if err == nil {
+		t.Fatalf("expected an error, got match %+v", got)
+	}
+	if got != nil {
+		t.Errorf("expected nil result on persistent error, got %+v", got)
+	}
+}
+
 func TestSearchReleaseGroupByAlbum_BlindSearch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -324,6 +406,18 @@ func TestArtistNamesMatchVariants(t *testing.T) {
 		{"The All-American Rejects", "The All‐American Rejects", true},
 		{"Marty Robbins", "Various Artists", false},
 		{"The Trash Can Sinatras", "Foo Fighters", false},
+		// and/& folding: common single-act spelling difference.
+		{"Jason Boland and the Stragglers", "Jason Boland & the Stragglers", true},
+		{"Siouxsie and the Banshees", "Siouxsie & the Banshees", true},
+		// comma-separated co-credited artists resolve to the first credit.
+		{"Benny the Butcher, Fuego Base & Black Soprano Family", "Benny the Butcher", true},
+		{"Erland Cooper, Freya Goldmark, BBC Scottish Symphony Orchestra & Janne Nisonen", "Erland Cooper", true},
+		{"Anna Butterss, John Raymond & Ben Lumsdaine", "Anna Butterss", true},
+		// spoken "and" conjunction before the backing band.
+		{"Dale Watson and His Lonestars", "Dale Watson", true},
+		// bracketed alias appended by a scraper.
+		{"Дельфин [Dolphin]", "Дельфин", true},
+		{"Earth, Wind & Fire", "Daft Punk", false},
 	}
 	for _, tt := range tests {
 		if got := artistNamesMatchVariants(tt.a, tt.b); got != tt.want {

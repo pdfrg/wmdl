@@ -834,9 +834,20 @@ MusicBrainz database:
   (`(7/3/66)` or `, 7/3/66`) are stripped; slashes are padded with spaces so
   `Same Sun/Same Sky` finds MB's `Same Sun / Same Sky`.
 - **Artist variants** — fallback probes cover names after a conjunction
-  (`Charlie Musselwhite & GA-20` → `GA-20`), bands indexed without a leading
-  `The`, and word-joined names (`The Trash Can Sinatras` → `Trashcan Sinatras`,
-  probed via the last token).
+  (`Charlie Musselwhite & GA-20` → `GA-20`), the first comma-separated
+  co-credit (`Benny the Butcher, Fuego Base & Black Soprano Family` →
+  `Benny the Butcher`), a spelled-out `and` conjunction
+  (`Dale Watson and His Lonestars` → `Dale Watson`), bands indexed without a
+  leading `The`, word-joined names (`The Trash Can Sinatras` → `Trashcan
+  Sinatras`, probed via the last token), and scraped bracketed aliases
+  (`Дельфин [Dolphin]` → `Дельфин`). Comparison also folds `and` and `&`, so
+  `Jason Boland and the Stragglers` matches MB's `Jason Boland & the Stragglers`.
+- **Transient MusicBrainz failures** — MusicBrainz intermittently returns
+  `503 Service Unavailable` under load. wmdl checks the HTTP status, honors
+  `Retry-After`, and retries transient errors (`429`/`5xx`, network failures)
+  with exponential backoff and jitter instead of treating them as “no match”.
+  If the service stays unavailable, the item is logged as a search failure and
+  stored without MB data rather than silently reported as not found.
 - **Classical `Composer: Work` titles** — MB credits these release groups to the
   composer rather than the performer, so the search also tries the work title
   alone under both the performer and the composer, and treats `;` and `/` as
