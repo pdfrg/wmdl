@@ -52,10 +52,11 @@ func (t *TUI) buildReviewContent() string {
 			return fmt.Sprintf("No new anime items for W%d.\nPreviously-reviewed anime items are in %s.\nRun: wmdl review --week %s",
 				t.week, t.prevAnimeWeek, t.prevAnimeWeek)
 		}
-		if !t.showFiltered {
-			if n := t.filteredUndecided(); n > 0 {
-				return fmt.Sprintf("no pending items match the current filter\n%d below-cutoff item(s) hidden — press f to show", n)
-			}
+		if t.showFiltered {
+			return "no below-cutoff items match the current filter"
+		}
+		if n := t.filteredUndecided(); n > 0 {
+			return fmt.Sprintf("no pending items match the current filter\n%d below-cutoff item(s) hidden — press f to show only them", n)
 		}
 		return "no items match the current filter"
 	}

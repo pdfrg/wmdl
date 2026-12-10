@@ -37,9 +37,9 @@ type TUI struct {
 	posterFailed      map[string]bool        // keys whose load failed, not retried
 	flashMsg          string
 	vpConfirm         viewport.Model
-	filter            model.MediaType // "" = all, "movie" or "tv"
+	filter            model.MediaType // "" = all, else movie/tv/anime/book/music
 	filtered          []int           // indices into items matching current filter
-	showFiltered      bool            // include below-cutoff items in the list
+	showFiltered      bool            // filtered-only view: show just below-cutoff items
 	pendingQuit       bool
 	filterUndecided   bool
 	year              int
@@ -197,8 +197,8 @@ func (t *TUI) attachReleaseDates() {
 	}
 }
 
-// SetShowFiltered toggles whether below-cutoff items are visible and rebuilds
-// the navigation list.
+// SetShowFiltered switches between the normal list and the filtered-only view
+// (which shows just below-cutoff items) and rebuilds the navigation list.
 func (t *TUI) SetShowFiltered(v bool) {
 	t.showFiltered = v
 	t.rebuildFiltered()
@@ -499,9 +499,13 @@ func (t *TUI) rebuildFiltered() {
 		if t.filter != "" && it.mediaType() != t.filter {
 			continue
 		}
-		// Decided filtered items stay visible: the user acted on them, so
-		// hiding them again after toggling would be confusing.
-		if it.isFiltered() && it.decision == decisionNone && !t.showFiltered {
+		if t.showFiltered {
+			// Filtered-only view: show just below-cutoff items so they are
+			// not buried among already-decided (e.g. rejected) releases.
+			if !it.isFiltered() {
+				continue
+			}
+		} else if it.isFiltered() {
 			continue
 		}
 		if t.filterUndecided && it.decision != decisionNone {
@@ -727,13 +731,12 @@ func (t *TUI) updateReview(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		t.showFiltered = !t.showFiltered
 		t.rebuildFiltered()
 		if t.showFiltered {
-			n := t.filteredUndecided()
-			t.flashMsg = fmt.Sprintf("Showing below-cutoff items (%d)", n)
-			if n == 0 {
+			t.flashMsg = fmt.Sprintf("Showing only below-cutoff items (%d)", len(t.filtered))
+			if len(t.filtered) == 0 {
 				t.flashMsg = "No below-cutoff items for this week"
 			}
 		} else {
-			t.flashMsg = "Hiding below-cutoff items"
+			t.flashMsg = "Showing all items (below-cutoff hidden)"
 		}
 		return t, t.schedulePosterCmd()
 

@@ -23,7 +23,7 @@ func newReviewCmd() *cobra.Command {
 		Short:   "Review pending releases in TUI",
 		Long: "Open interactive TUI to approve/reject pending releases.\n\n" +
 			"Below-cutoff items are stored as 'filtered' and hidden by default; " +
-			"press f in the TUI (or pass --show-filtered) to reveal them.",
+			"press f in the TUI (or pass --show-filtered) to switch to a view of just them.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load()
 			if err != nil {
@@ -96,7 +96,7 @@ func newReviewCmd() *cobra.Command {
 		},
 	}
 	addWeekFlag(cmd)
-	cmd.Flags().Bool("show-filtered", false, "start with below-cutoff (filtered) releases visible")
+	cmd.Flags().Bool("show-filtered", false, "start in the filtered-only below-cutoff view")
 	return cmd
 }
 

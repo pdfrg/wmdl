@@ -212,7 +212,7 @@ func (r *Runner) sendNotification(ctx context.Context, wantMovie, wantTV, wantAn
 	}
 
 	if n := r.countFilteredForWeek(ctx, progYear, progWeek); n > 0 {
-		fmt.Fprintf(&sb, "\n\n⊘ %d below-cutoff item%s hidden — press f in `wmdl review` to show",
+		fmt.Fprintf(&sb, "\n\n⊘ %d below-cutoff item%s hidden — press f in `wmdl review` to filter to them",
 			n, map[bool]string{true: "", false: "s"}[n == 1])
 	}
 

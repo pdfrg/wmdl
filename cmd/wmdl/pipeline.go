@@ -217,7 +217,7 @@ func runReviewForWeek(ctx context.Context, database *db.DB, cfg *config.Config, 
 		}
 	}
 
-	// Filtered items ride along so the TUI can reveal them with `f`;
+	// Filtered items ride along so the TUI can switch to a filtered-only view;
 	// they are hidden by default and never block review completion.
 	var pendingEvents []db.EventWithTitle
 	for _, ev := range events {

@@ -100,6 +100,49 @@ func TestRejectFilteredItem(t *testing.T) {
 	assert.Equal(t, model.StatusRejected, got.Event.Status)
 }
 
+func TestFilteredToggleIsFilteredOnly(t *testing.T) {
+	d := openReviewTestDB(t)
+
+	video := func(id int64, title string, status model.ReleaseStatus) db.EventWithTitle {
+		return db.EventWithTitle{
+			Title: &model.Title{ID: id, Title: title, MediaType: model.MediaTypeMovie},
+			Event: &model.ReleaseEvent{ID: id, Source: "test", Status: status, ISOYear: 2026, ISOWeek: 32},
+		}
+	}
+	bookEvent := db.EventWithBook{
+		Book:   &model.Book{ID: 100, Title: "Filtered Book"},
+		Author: &model.Author{ID: 1, Name: "Author"},
+		Event: &model.BookReleaseEvent{
+			ID: 100, BookID: 100, Source: "test", Status: model.StatusFiltered,
+			FormatPref: model.BookFormatBoth, ISOYear: 2026, ISOWeek: 32,
+		},
+	}
+
+	tui, err := NewReviewTUIWithEvents([]db.EventWithTitle{
+		video(1, "Pending Movie", model.StatusPending),
+		video(2, "Rejected Movie", model.StatusRejected),
+		video(3, "Filtered Movie", model.StatusFiltered),
+	}, nil, []db.EventWithBook{bookEvent}, d, "none", 2026, 32, "", model.BookFormatBoth)
+	require.NoError(t, err)
+
+	// Normal view: pending and already-decided items, no filtered ones.
+	assert.ElementsMatch(t, []int{0, 1}, tui.filtered)
+
+	// `f` switches to a filtered-only view, not "add filtered to everything".
+	tui.SetShowFiltered(true)
+	assert.ElementsMatch(t, []int{2, 3}, tui.filtered)
+
+	// The media-type filter still applies inside the filtered-only view.
+	tui.filter = model.MediaTypeBook
+	tui.rebuildFiltered()
+	assert.Equal(t, []int{3}, tui.filtered)
+
+	// Toggling back restores the normal list.
+	tui.filter = ""
+	tui.SetShowFiltered(false)
+	assert.ElementsMatch(t, []int{0, 1}, tui.filtered)
+}
+
 func TestFilteredBookReasonLoaded(t *testing.T) {
 	d := openReviewTestDB(t)
 	ctx := context.Background()

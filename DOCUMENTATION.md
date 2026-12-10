@@ -421,9 +421,10 @@ media_types:
 By default wmdl keeps items that fail a quality/content cutoff instead of
 dropping them. They are stored with status `filtered` and are **not** counted as
 pending, not notified item-by-item, and never processed automatically. In the
-review TUI press `f` to reveal them with the reason they were hidden; approving
-one turns it into a normal approved item. Start with them visible using
-`wmdl review --show-filtered`.
+review TUI press `f` to switch to a filtered-only view showing just those items,
+with the reason they were hidden; press `f` again to return to the normal list.
+Approving one turns it into a normal approved item. Start in the filtered-only
+view with `wmdl review --show-filtered`.
 
 ```yaml
 filtered:
@@ -541,11 +542,11 @@ pane also shows the title's streaming and physical release dates when known
 ```bash
 wmdl review                        # current pending weeks
 wmdl review --week 2025-W14        # specific week
-wmdl review --show-filtered        # start with below-cutoff items visible
+wmdl review --show-filtered        # start in the filtered-only view
 ```
 
 Keyboard: `j`/`k` to move, `a`/`r` to approve/reject, `enter` to confirm,
-`f` to toggle below-cutoff (filtered) items, `o` to open details page in browser.
+`f` to toggle the filtered-only below-cutoff view, `o` to open details page in browser.
 Filtered items show a `⊘ Filtered: <reason>` banner and never block completion
 unless you explicitly approve or reject them.
 
