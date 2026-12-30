@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -171,4 +172,75 @@ func TestFilteredBookReasonLoaded(t *testing.T) {
 	content := tui.buildReviewContent()
 	assert.Contains(t, content, "Filtered:")
 	assert.Contains(t, content, "rating 3.1 below min 3.5")
+}
+
+func TestMediaFilterPreservesSelectedItem(t *testing.T) {
+	d := openReviewTestDB(t)
+
+	video := func(id int64, title string, mediaType model.MediaType) db.EventWithTitle {
+		return db.EventWithTitle{
+			Title: &model.Title{ID: id, TmdbID: int(id), Title: title, MediaType: mediaType},
+			Event: &model.ReleaseEvent{ID: id, Source: "test", Status: model.StatusPending, ISOYear: 2026, ISOWeek: 32},
+		}
+	}
+
+	// Sorted order: movies A, B, C, then TV X.
+	tui, err := NewReviewTUIWithEvents([]db.EventWithTitle{
+		video(1, "Movie A", model.MediaTypeMovie),
+		video(2, "Movie B", model.MediaTypeMovie),
+		video(3, "Movie C", model.MediaTypeMovie),
+		video(4, "TV X", model.MediaTypeTV),
+	}, nil, nil, d, "none", 2026, 32, "", model.BookFormatBoth)
+	require.NoError(t, err)
+
+	tui.cursor = 1
+	require.Equal(t, "Movie B", tui.currentItem().event.Title.Title)
+
+	_, _ = tui.updateReview(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	assert.Equal(t, model.MediaTypeMovie, tui.filter)
+	assert.Equal(t, 1, tui.cursor)
+	require.NotNil(t, tui.currentItem())
+	assert.Equal(t, "Movie B", tui.currentItem().event.Title.Title)
+
+	// Toggling the media filter back off keeps the same item selected too.
+	_, _ = tui.updateReview(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	assert.Equal(t, "", string(tui.filter))
+	require.NotNil(t, tui.currentItem())
+	assert.Equal(t, "Movie B", tui.currentItem().event.Title.Title)
+}
+
+func TestFilteredToggleResetsCursorToFirstItem(t *testing.T) {
+	d := openReviewTestDB(t)
+
+	video := func(id int64, title string, status model.ReleaseStatus) db.EventWithTitle {
+		return db.EventWithTitle{
+			Title: &model.Title{ID: id, TmdbID: int(id), Title: title, MediaType: model.MediaTypeMovie},
+			Event: &model.ReleaseEvent{ID: id, Source: "test", Status: status, ISOYear: 2026, ISOWeek: 32},
+		}
+	}
+
+	tui, err := NewReviewTUIWithEvents([]db.EventWithTitle{
+		video(1, "Movie A", model.StatusPending),
+		video(2, "Movie B", model.StatusPending),
+		video(3, "Filtered Movie", model.StatusFiltered),
+	}, nil, nil, d, "none", 2026, 32, "", model.BookFormatBoth)
+	require.NoError(t, err)
+
+	// Normal view has two items; put the cursor on the second one.
+	tui.cursor = 1
+	require.Equal(t, "Movie B", tui.currentItem().event.Title.Title)
+
+	// First `f` switches to filtered-only view on the first filtered item.
+	_, _ = tui.updateReview(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	assert.True(t, tui.showFiltered)
+	assert.Equal(t, 0, tui.cursor)
+	require.NotNil(t, tui.currentItem())
+	assert.Equal(t, "Filtered Movie", tui.currentItem().event.Title.Title)
+
+	// Second `f` returns to the normal list, also at the first item.
+	_, _ = tui.updateReview(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	assert.False(t, tui.showFiltered)
+	assert.Equal(t, 0, tui.cursor)
+	require.NotNil(t, tui.currentItem())
+	assert.Equal(t, "Movie A", tui.currentItem().event.Title.Title)
 }

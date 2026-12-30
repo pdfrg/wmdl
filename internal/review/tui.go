@@ -202,6 +202,7 @@ func (t *TUI) attachReleaseDates() {
 func (t *TUI) SetShowFiltered(v bool) {
 	t.showFiltered = v
 	t.rebuildFiltered()
+	t.cursor = 0
 }
 
 func NewReviewTUI(database *db.DB, posterMode string, defaultBookFormat model.BookFormat) (*TUI, error) {
@@ -507,6 +508,13 @@ func (t *TUI) clearPosterCmd() tea.Cmd {
 }
 
 func (t *TUI) rebuildFiltered() {
+	// Remember the selected item by identity so filter changes keep the cursor
+	// on the same item when it remains visible (e.g. pressing "m" while
+	// reviewing movies must not jump to a different movie).
+	selected := -1
+	if t.cursor >= 0 && t.cursor < len(t.filtered) {
+		selected = t.filtered[t.cursor]
+	}
 	t.filtered = nil
 	for i, it := range t.items {
 		if t.filter != "" && it.mediaType() != t.filter {
@@ -525,6 +533,14 @@ func (t *TUI) rebuildFiltered() {
 			continue
 		}
 		t.filtered = append(t.filtered, i)
+	}
+	if selected >= 0 {
+		for pos, idx := range t.filtered {
+			if idx == selected {
+				t.cursor = pos
+				return
+			}
+		}
 	}
 	if t.cursor >= len(t.filtered) {
 		t.cursor = 0
@@ -744,6 +760,7 @@ func (t *TUI) updateReview(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "f":
 		t.showFiltered = !t.showFiltered
 		t.rebuildFiltered()
+		t.cursor = 0
 		if t.showFiltered {
 			t.flashMsg = fmt.Sprintf("Showing only below-cutoff items (%d)", len(t.filtered))
 			if len(t.filtered) == 0 {
