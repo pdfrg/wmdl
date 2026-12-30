@@ -204,6 +204,27 @@ type libInfo struct {
 	status libStatus
 }
 
+// isUpgradeOffer reports whether the event was re-queued as a quality upgrade
+// (e.g. streaming → physical) and should remain actionable even when the
+// library already has a copy.
+func (it *itemState) isUpgradeOffer() bool {
+	if it.event.Event == nil || it.event.Event.ReleaseType != model.ReleasePhysical {
+		return false
+	}
+	return strings.Contains(it.event.Event.Notes, "upgrade:")
+}
+
+// isLibraryOwned reports whether the library already has this item completely
+// (video fully downloaded/caught up, album with all tracks on disk). Such items
+// are non-actionable unless they are an upgrade offer. Books are excluded, and
+// already-downloaded events keep their existing decision flow.
+func (it *itemState) isLibraryOwned(dbCache map[string]*db.LibraryCache) bool {
+	if it.bookEvent != nil || it.isDownloaded() || it.isUpgradeOffer() {
+		return false
+	}
+	return it.libraryInfo(dbCache).status == libFull
+}
+
 func (it *itemState) libraryInfo(dbCache map[string]*db.LibraryCache) libInfo {
 	if it.bookEvent != nil {
 		be := it.bookEvent
@@ -230,11 +251,16 @@ func (it *itemState) libraryInfo(dbCache map[string]*db.LibraryCache) libInfo {
 		if artistCache != nil && albumCache != nil {
 			label := fmt.Sprintf("✓ Lidarr — %s [album in library]", it.albumEvent.Release.ArtistName)
 			status := libFull
-			// Only claim the album is present when Lidarr reports actual
-			// track files; unmonitored/listed-only albums have none.
-			if st := parseLidarrAlbumStats(albumCache); st == nil || st.TrackFileCount == 0 {
+			// Only claim the album is fully present when Lidarr reports all
+			// tracks on disk; unmonitored/listed-only or partial albums are
+			// actionable.
+			if st := parseLidarrAlbumStats(albumCache); !st.complete() {
 				label = fmt.Sprintf("⚠ Lidarr — %s [in Lidarr, not downloaded]", it.albumEvent.Release.ArtistName)
 				status = libPartial
+				if st != nil && st.TrackFileCount > 0 && st.expectedTracks() > 0 {
+					label = fmt.Sprintf("⚠ Lidarr — %s [in Lidarr, partially downloaded %d/%d tracks]",
+						it.albumEvent.Release.ArtistName, st.TrackFileCount, st.expectedTracks())
+				}
 			}
 			return libInfo{label: label, status: status}
 		}
@@ -256,10 +282,16 @@ func (it *itemState) libraryInfo(dbCache map[string]*db.LibraryCache) libInfo {
 	// so Radarr must only be consulted for movies and Sonarr only for TV/anime.
 	if tl.MediaType == model.MediaTypeMovie && tl.TmdbID > 0 {
 		if c := dbCache["radarr:"+strconv.Itoa(tl.TmdbID)]; c != nil {
-			return libInfo{
-				label:  fmt.Sprintf("✓ Radarr — %s", c.ArrTitle),
-				status: libFull,
+			label := fmt.Sprintf("✓ Radarr — %s", c.ArrTitle)
+			status := libFull
+			var movie struct {
+				HasFile bool `json:"hasFile"`
 			}
+			if err := json.Unmarshal([]byte(c.Details), &movie); err != nil || !movie.HasFile {
+				label = fmt.Sprintf("⚠ Radarr — %s [in Radarr, not downloaded]", c.ArrTitle)
+				status = libPartial
+			}
+			return libInfo{label: label, status: status}
 		}
 	}
 	if (tl.MediaType == model.MediaTypeTV || tl.MediaType == model.MediaTypeAnime) && tl.TvdbID > 0 {
@@ -362,17 +394,51 @@ func parseLidarrAlbumStats(c *db.LibraryCache) *lidarrAlbumStats {
 	}
 	var raw struct {
 		Statistics *struct {
-			TrackFileCount int `json:"trackFileCount"`
+			TrackFileCount  int `json:"trackFileCount"`
+			TrackCount      int `json:"trackCount"`
+			TotalTrackCount int `json:"totalTrackCount"`
 		} `json:"statistics"`
 	}
 	if err := json.Unmarshal([]byte(c.Details), &raw); err != nil || raw.Statistics == nil {
 		return nil
 	}
-	return &lidarrAlbumStats{TrackFileCount: raw.Statistics.TrackFileCount}
+	return &lidarrAlbumStats{
+		TrackFileCount:  raw.Statistics.TrackFileCount,
+		TrackCount:      raw.Statistics.TrackCount,
+		TotalTrackCount: raw.Statistics.TotalTrackCount,
+	}
 }
 
 type lidarrAlbumStats struct {
-	TrackFileCount int
+	TrackFileCount  int
+	TrackCount      int
+	TotalTrackCount int
+}
+
+// expectedTracks returns the number of tracks Lidarr expects for the album,
+// preferring trackCount and falling back to totalTrackCount.
+func (s *lidarrAlbumStats) expectedTracks() int {
+	if s == nil {
+		return 0
+	}
+	if s.TrackCount > 0 {
+		return s.TrackCount
+	}
+	return s.TotalTrackCount
+}
+
+// complete reports whether every expected track has a file on disk. If the
+// expected count is unavailable, any present track file is treated as complete
+// for compatibility with older cache entries.
+func (s *lidarrAlbumStats) complete() bool {
+	if s == nil || s.TrackFileCount <= 0 {
+		return false
+	}
+	expected := s.expectedTracks()
+	if expected <= 0 {
+		return true
+	}
+	return s.TrackFileCount >= expected
 }
 
 func (it *itemState) collectionStr(dbCache map[string]*db.LibraryCache) string {

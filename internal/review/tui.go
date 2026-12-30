@@ -247,8 +247,20 @@ func (t *TUI) ApprovedCount() int {
 	return len(t.approved) + t.approvedBooks
 }
 
+// needsDecision reports whether an item still requires an explicit user
+// decision. Filtered items may stay undecided, and items already fully present
+// in the library are informational only.
+func (t *TUI) needsDecision(it *itemState) bool {
+	return it.decision == decisionNone && !it.isFiltered() && !it.isLibraryOwned(t.libraryCache)
+}
+
 func (t *TUI) Counts() (approved, rejected, pending, downloaded int) {
-	for _, it := range t.items {
+	for i := range t.items {
+		it := &t.items[i]
+		if it.isLibraryOwned(t.libraryCache) {
+			downloaded++
+			continue
+		}
 		switch it.decision {
 		case decisionApproved:
 			approved++
@@ -270,8 +282,9 @@ func (t *TUI) Counts() (approved, rejected, pending, downloaded int) {
 // filteredUndecided counts filtered items the user has not acted on.
 func (t *TUI) filteredUndecided() int {
 	n := 0
-	for _, it := range t.items {
-		if it.isFiltered() && it.decision == decisionNone {
+	for i := range t.items {
+		it := &t.items[i]
+		if it.isFiltered() && it.decision == decisionNone && !it.isLibraryOwned(t.libraryCache) {
 			n++
 		}
 	}
@@ -508,7 +521,7 @@ func (t *TUI) rebuildFiltered() {
 		} else if it.isFiltered() {
 			continue
 		}
-		if t.filterUndecided && it.decision != decisionNone {
+		if t.filterUndecided && (it.decision != decisionNone || it.isLibraryOwned(t.libraryCache)) {
 			continue
 		}
 		t.filtered = append(t.filtered, i)
@@ -538,8 +551,9 @@ func (t *TUI) saveDecisions() error {
 	saveCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return t.database.Transaction(saveCtx, func(tx *sql.Tx) error {
-		for _, it := range t.items {
-			if it.decision == decisionNone || it.decision == decisionDownloaded {
+		for i := range t.items {
+			it := &t.items[i]
+			if it.decision == decisionNone || it.decision == decisionDownloaded || it.isLibraryOwned(t.libraryCache) {
 				continue
 			}
 			status := model.StatusApproved
@@ -815,8 +829,9 @@ func (t *TUI) updateReview(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		re := 0
 		for idx, f := range t.filtered {
 			// Filtered items may stay undecided: leaving them hidden is a
-			// valid outcome, so they never block confirmation.
-			if t.items[f].decision == decisionNone && !t.items[f].isFiltered() {
+			// valid outcome, so they never block confirmation. Library-owned
+			// items are informational and never block either.
+			if t.needsDecision(&t.items[f]) {
 				if firstUndecided == -1 {
 					firstUndecided = idx
 				}
@@ -851,6 +866,10 @@ func (t *TUI) updateReview(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (t *TUI) approveCurrent() (tea.Model, tea.Cmd) {
 	it := t.currentItem()
 	if it == nil {
+		return t, nil
+	}
+	if it.isLibraryOwned(t.libraryCache) {
+		t.flashMsg = "Already in library — no download needed"
 		return t, nil
 	}
 	if it.isDownloaded() {
@@ -901,6 +920,10 @@ func (t *TUI) rejectCurrent() (tea.Model, tea.Cmd) {
 	if it == nil {
 		return t, nil
 	}
+	if it.isLibraryOwned(t.libraryCache) {
+		t.flashMsg = "Already in library — no download needed"
+		return t, nil
+	}
 	if it.isDownloaded() {
 		if it.decision == decisionRejected {
 			if it.bookFormatExpanded {
@@ -926,6 +949,10 @@ func (t *TUI) rejectCurrent() (tea.Model, tea.Cmd) {
 func (t *TUI) undecideCurrent() (tea.Model, tea.Cmd) {
 	it := t.currentItem()
 	if it == nil {
+		return t, nil
+	}
+	if it.isLibraryOwned(t.libraryCache) {
+		t.flashMsg = "Already in library — no download needed"
 		return t, nil
 	}
 	if it.isDownloaded() {
@@ -1020,8 +1047,8 @@ func (t *TUI) View() tea.View {
 	}
 
 	pending := 0
-	for _, it := range t.items {
-		if it.decision == decisionNone && !it.isFiltered() {
+	for i := range t.items {
+		if t.needsDecision(&t.items[i]) {
 			pending++
 		}
 	}

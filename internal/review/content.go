@@ -243,16 +243,21 @@ func (t *TUI) buildMusicContent(ae *db.EventWithAlbumRelease, rw int, maxLines i
 	decorationStyle := emptyStyle
 	it := t.currentItem()
 	if it != nil {
-		switch it.decision {
-		case decisionApproved:
-			decoration = " "
-			decorationStyle = approvedStyle
-		case decisionRejected:
-			decoration = " "
-			decorationStyle = rejectedStyle
-		case decisionDownloaded:
-			decoration = " "
-			decorationStyle = downloadedStyle
+		if it.isLibraryOwned(t.libraryCache) {
+			decoration = "⊘ "
+			decorationStyle = ownedStyle
+		} else {
+			switch it.decision {
+			case decisionApproved:
+				decoration = " "
+				decorationStyle = approvedStyle
+			case decisionRejected:
+				decoration = " "
+				decorationStyle = rejectedStyle
+			case decisionDownloaded:
+				decoration = " "
+				decorationStyle = downloadedStyle
+			}
 		}
 	}
 
@@ -368,6 +373,10 @@ func (t *TUI) buildMusicContent(ae *db.EventWithAlbumRelease, rw int, maxLines i
 			b.WriteString(style.Render("Library:"))
 			b.WriteString("\n")
 			b.WriteString(style.Render("  " + info.label))
+			if it.isLibraryOwned(t.libraryCache) {
+				b.WriteString("\n")
+				b.WriteString(ownedStyle.Render("  Already in library — no download needed"))
+			}
 		}
 	}
 
@@ -647,16 +656,21 @@ func (t *TUI) buildRightContent(tl *model.Title, ev *model.ReleaseEvent, rw int,
 	decorationStyle := emptyStyle
 	it := t.currentItem()
 	if it != nil {
-		switch it.decision {
-		case decisionApproved:
-			decoration = " "
-			decorationStyle = approvedStyle
-		case decisionRejected:
-			decoration = " "
-			decorationStyle = rejectedStyle
-		case decisionDownloaded:
-			decoration = " "
-			decorationStyle = downloadedStyle
+		if it.isLibraryOwned(t.libraryCache) {
+			decoration = "⊘ "
+			decorationStyle = ownedStyle
+		} else {
+			switch it.decision {
+			case decisionApproved:
+				decoration = " "
+				decorationStyle = approvedStyle
+			case decisionRejected:
+				decoration = " "
+				decorationStyle = rejectedStyle
+			case decisionDownloaded:
+				decoration = " "
+				decorationStyle = downloadedStyle
+			}
 		}
 	}
 
@@ -858,6 +872,10 @@ func (t *TUI) buildRightContent(tl *model.Title, ev *model.ReleaseEvent, rw int,
 			b.WriteString(style.Render("Library:"))
 			b.WriteString("\n")
 			b.WriteString(style.Render("  " + info.label))
+			if it.isLibraryOwned(t.libraryCache) {
+				b.WriteString("\n")
+				b.WriteString(ownedStyle.Render("  Already in library — no download needed"))
+			}
 		}
 		if collStr := it.collectionStr(t.libraryCache); collStr != "" {
 			b.WriteString("\n")
@@ -938,8 +956,9 @@ func (t *TUI) buildConfirmContent() string {
 	b.WriteString(sectionStyle.Render("── Already downloaded ──"))
 	b.WriteString("\n")
 	hasDownloaded := false
-	for _, it := range t.items {
-		if it.decision == decisionDownloaded {
+	for i := range t.items {
+		it := &t.items[i]
+		if it.decision == decisionDownloaded && !it.isLibraryOwned(t.libraryCache) {
 			title := it.displayTitle()
 			if it.albumEvent == nil && it.bookEvent == nil && it.event.Title.Year > 0 {
 				title = fmt.Sprintf("%s (%d)", title, it.event.Title.Year)
@@ -955,11 +974,36 @@ func (t *TUI) buildConfirmContent() string {
 	}
 
 	b.WriteString("\n")
+	b.WriteString(sectionStyle.Render("── Already in library ──"))
+	b.WriteString("\n")
+	hasOwned := false
+	for i := range t.items {
+		it := &t.items[i]
+		if it.isLibraryOwned(t.libraryCache) {
+			title := it.displayTitle()
+			if it.albumEvent == nil && it.bookEvent == nil && it.event.Title.Year > 0 {
+				title = fmt.Sprintf("%s (%d)", title, it.event.Title.Year)
+			}
+			b.WriteString(confirmOwnedStyle.Render("  ⊘ " + title))
+			b.WriteString("\n")
+			hasOwned = true
+		}
+	}
+	if !hasOwned {
+		b.WriteString(confirmEmptyStyle.Render("  (none)"))
+		b.WriteString("\n")
+	}
+
+	b.WriteString("\n")
 
 	undecided := 0
 	filteredHidden := 0
-	for _, it := range t.items {
+	for i := range t.items {
+		it := &t.items[i]
 		if it.decision != decisionNone {
+			continue
+		}
+		if it.isLibraryOwned(t.libraryCache) {
 			continue
 		}
 		if it.isFiltered() {

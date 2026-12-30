@@ -329,7 +329,7 @@ func TestLibraryInfo_TmdbIDCollisionAcrossMediaTypes(t *testing.T) {
 	// is 615, The Passion of the Christ movie is 615). A Radarr cache entry
 	// must not match a TV item and vice versa.
 	cache := map[string]*db.LibraryCache{
-		"radarr:615": {Source: "radarr", ExtID: "615", ArrTitle: "The Passion of the Christ"},
+		"radarr:615": {Source: "radarr", ExtID: "615", ArrTitle: "The Passion of the Christ", Details: `{"hasFile":true}`},
 	}
 	tv := &itemState{event: db.EventWithTitle{
 		Event: &model.ReleaseEvent{},
