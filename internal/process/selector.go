@@ -44,10 +44,7 @@ func NewSelector(title string, releases []quality.ParsedRelease) *Selector {
 		if w := len(fmt.Sprintf("%dp", r.Resolution)); w > s.colWidths.resolution {
 			s.colWidths.resolution = w
 		}
-		hdrStr := ""
-		if r.HDR {
-			hdrStr = "HDR"
-		}
+		hdrStr := r.HDRLabel()
 		if len(hdrStr) > s.colWidths.hdr {
 			s.colWidths.hdr = len(hdrStr)
 		}
@@ -185,10 +182,7 @@ func (s *Selector) View() tea.View {
 		if r.Resolution > 0 {
 			resStr = fmt.Sprintf("%dp", r.Resolution)
 		}
-		hdrStr := ""
-		if r.HDR {
-			hdrStr = "HDR"
-		}
+		hdrStr := r.HDRLabel()
 
 		attrs := fmt.Sprintf("%-*s ┃ %-*s ┃ %-*s ┃ %-*s ┃ %-*s ┃ %-*s",
 			s.colWidths.resolution, resStr,

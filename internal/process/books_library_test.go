@@ -15,6 +15,7 @@ func TestBuildQualityPrefs(t *testing.T) {
 			Movies: config.MediaQualityConfig{
 				Resolution:     "2160p",
 				PreferHDR:      true,
+				HDRFormats:     []string{"hdr10"},
 				SourcePriority: []string{"BluRay", "WEB-DL"},
 				CodecPriority:  []string{"x265", "x264"},
 			},
@@ -30,6 +31,7 @@ func TestBuildQualityPrefs(t *testing.T) {
 		prefs := buildQualityPrefs(cfg, model.MediaTypeMovie, []int{5, 9})
 		assert.Equal(t, 2160, prefs.TargetResolution)
 		assert.True(t, prefs.PreferHDR)
+		assert.Equal(t, []string{"hdr10"}, prefs.HDRFormats)
 		assert.Equal(t, []string{"BluRay", "WEB-DL"}, prefs.SourcePriority)
 		assert.Equal(t, 10, prefs.MinSeeders)
 		assert.Equal(t, []int{5, 9}, prefs.PreferredIndexerIDs)

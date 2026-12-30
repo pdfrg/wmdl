@@ -50,6 +50,36 @@ func TestHDRBonus(t *testing.T) {
 	}
 }
 
+func TestHDRScore(t *testing.T) {
+	tests := []struct {
+		name       string
+		r          ParsedRelease
+		formats    []string
+		prefer     bool
+		resolution int
+		want       int
+	}{
+		{"empty formats legacy prefer", ParsedRelease{HDR: true}, nil, true, 2160, 50},
+		{"empty formats legacy not preferred", ParsedRelease{HDR: true}, nil, false, 2160, 0},
+		{"configured supported hdr10", ParsedRelease{HDRFormats: []string{HDRFormatHDR10}}, []string{"hdr10"}, false, 2160, 50},
+		{"configured supported only at 4k", ParsedRelease{HDRFormats: []string{HDRFormatHDR10}}, []string{"hdr10"}, false, 1080, 0},
+		{"configured unsupported dv only", ParsedRelease{HDRFormats: []string{HDRFormatDolbyVision}}, []string{"hdr10"}, false, 2160, hdrMismatchPenalty},
+		{"configured hdr10plus accepts hdr10plus with implied hdr10", ParsedRelease{HDRFormats: []string{HDRFormatHDR10Plus, HDRFormatHDR10}}, []string{"hdr10plus"}, false, 2160, 50},
+		{"hdr10plus accepted when hdr10 supported", ParsedRelease{HDRFormats: []string{HDRFormatHDR10Plus, HDRFormatHDR10}}, []string{"hdr10"}, false, 2160, 50},
+		{"configured hdr10plus rejects hdr10 only", ParsedRelease{HDRFormats: []string{HDRFormatHDR10}}, []string{"hdr10plus"}, false, 2160, hdrMismatchPenalty},
+		{"configured dv hdr10 accepts dv", ParsedRelease{HDRFormats: []string{HDRFormatDolbyVision, HDRFormatHDR10}}, []string{"dolby_vision"}, false, 2160, 50},
+		{"configured sdr neutral", ParsedRelease{}, []string{"hdr10"}, false, 2160, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prefs := QualityPrefs{HDRFormats: tt.formats, PreferHDR: tt.prefer}
+			tt.r.Resolution = tt.resolution
+			got := hdrScore(tt.r, prefs)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestSourceScore(t *testing.T) {
 	tests := []struct {
 		name     string

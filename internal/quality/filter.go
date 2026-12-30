@@ -11,6 +11,7 @@ type ParsedRelease struct {
 	RawTitle     string
 	Resolution   int
 	HDR          bool
+	HDRFormats   []string
 	Source       string
 	Codec        string
 	ReleaseGroup string
@@ -35,6 +36,7 @@ type ParsedRelease struct {
 type QualityPrefs struct {
 	TargetResolution    int
 	PreferHDR           bool
+	HDRFormats          []string
 	SourcePriority      []string
 	CodecPriority       []string
 	PreferredGroups     []string
@@ -42,11 +44,29 @@ type QualityPrefs struct {
 	PreferredIndexerIDs []int // ordered by preference (earlier = more preferred)
 }
 
+// Canonical HDR format names used in config and parsed releases.
+const (
+	HDRFormatHDR10       = "hdr10"
+	HDRFormatHDR10Plus   = "hdr10plus"
+	HDRFormatDolbyVision = "dolby_vision"
+	HDRFormatHLG         = "hlg"
+)
+
+// ValidHDRFormats lists all accepted canonical HDR format names.
+var ValidHDRFormats = []string{HDRFormatHDR10, HDRFormatHDR10Plus, HDRFormatDolbyVision, HDRFormatHLG}
+
+const hdrMismatchPenalty = -100000
+
 var (
 	resPattern     = regexp.MustCompile(`(?i)(\d{3,4}p|4k|uhd)`)
 	srcPattern     = regexp.MustCompile(`(?i)(BluRay|WEB[-.\s]?DL|WebRip|WEBRip|HDTV|REMUX|BDRip|BRRip)`)
 	codecPattern   = regexp.MustCompile(`(?i)(x265|x264|h\.?265|h\.?264|hevc|av1)`)
-	hdrPattern     = regexp.MustCompile(`(?i)(\bHDR(?:10)?\b|Dolby[.\s]?Vision|DV[.\s]?HDR|DoVi|HLG)`)
+	hdrPattern     = regexp.MustCompile(`(?i)(\bHDR10\s*(?:\+|Plus\b)|\bHDR(?:10)?\b|\bDolby[\s._-]?Vision\b|\bDoVi\b|\bDV\b|\bHLG\b)`)
+	hdr10PlusPat   = regexp.MustCompile(`(?i)\bHDR10\s*(?:\+|Plus\b)`)
+	hdr10Pat       = regexp.MustCompile(`(?i)\bHDR10\b`)
+	genericHDRPat  = regexp.MustCompile(`(?i)\bHDR\b`)
+	dolbyVisionPat = regexp.MustCompile(`(?i)\b(?:Dolby[\s._-]?Vision|DoVi|DV)\b`)
+	hlgPat         = regexp.MustCompile(`(?i)\bHLG\b`)
 	groupPattern   = regexp.MustCompile(`-([a-zA-Z0-9]+(?:\[[^\]]+\])?)$`)
 	groupPrefixPat = regexp.MustCompile(`^\[[^\]]+\]\s*`)
 )
@@ -56,7 +76,8 @@ func Parse(rawTitle string) ParsedRelease {
 	clean := stripGroupPrefix(strings.ReplaceAll(rawTitle, ".", " "))
 
 	r.Resolution = parseResolution(clean)
-	r.HDR = hdrPattern.MatchString(clean)
+	r.HDRFormats = parseHDRFormats(clean)
+	r.HDR = len(r.HDRFormats) > 0
 	r.Source = parseSource(clean)
 	r.Codec = parseCodec(rawTitle)
 	r.ReleaseGroup = parseGroup(rawTitle)
@@ -90,6 +111,118 @@ func parseResolution(s string) int {
 		return 480
 	}
 	return 0
+}
+
+// parseHDRFormats extracts canonical HDR formats from a cleaned release title.
+// HDR10+ implies an HDR10 base layer, and generic HDR is treated as HDR10.
+func parseHDRFormats(s string) []string {
+	formats := make([]string, 0, 4)
+	if dolbyVisionPat.MatchString(s) {
+		formats = append(formats, HDRFormatDolbyVision)
+	}
+	hdr10Plus := hdr10PlusPat.MatchString(s)
+	if hdr10Plus {
+		formats = append(formats, HDRFormatHDR10Plus)
+	}
+	if hdr10Plus || hdr10Pat.MatchString(s) || genericHDRPat.MatchString(s) {
+		formats = append(formats, HDRFormatHDR10)
+	}
+	if hlgPat.MatchString(s) {
+		formats = append(formats, HDRFormatHLG)
+	}
+	return formats
+}
+
+// IsValidHDRFormat reports whether s is a recognized HDR format name
+// (case-insensitive).
+func IsValidHDRFormat(s string) bool {
+	norm := normalizeHDRFormat(s)
+	for _, f := range ValidHDRFormats {
+		if norm == f {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeHDRFormat(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+func (r ParsedRelease) effectiveHDRFormats() []string {
+	if len(r.HDRFormats) > 0 {
+		return r.HDRFormats
+	}
+	if r.HDR {
+		return []string{HDRFormatHDR10}
+	}
+	return nil
+}
+
+// HasHDRFormat reports whether the release has any of the supported formats.
+func (r ParsedRelease) HasHDRFormat(supported []string) bool {
+	if len(supported) == 0 {
+		return false
+	}
+	formats := r.effectiveHDRFormats()
+	for _, f := range formats {
+		nf := normalizeHDRFormat(f)
+		for _, s := range supported {
+			if nf == normalizeHDRFormat(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// AnyMatchesHDRFormats reports whether any release has a supported HDR format.
+func AnyMatchesHDRFormats(releases []ParsedRelease, supported []string) bool {
+	if len(supported) == 0 {
+		return false
+	}
+	for _, r := range releases {
+		if r.HasHDRFormat(supported) {
+			return true
+		}
+	}
+	return false
+}
+
+// HDRLabel returns a compact display label for the release's HDR formats,
+// e.g. "DV+HDR10", "HDR10+", or "HLG".
+func (r ParsedRelease) HDRLabel() string {
+	if len(r.HDRFormats) == 0 {
+		if r.HDR {
+			return "HDR"
+		}
+		return ""
+	}
+	formats := r.HDRFormats
+	has := func(target string) bool {
+		for _, f := range formats {
+			if normalizeHDRFormat(f) == target {
+				return true
+			}
+		}
+		return false
+	}
+	var labels []string
+	if has(HDRFormatDolbyVision) {
+		labels = append(labels, "DV")
+	}
+	if has(HDRFormatHDR10Plus) {
+		labels = append(labels, "HDR10+")
+	} else if has(HDRFormatHDR10) {
+		labels = append(labels, "HDR10")
+	}
+	if has(HDRFormatHLG) {
+		labels = append(labels, "HLG")
+	}
+	if len(labels) == 0 {
+		return "HDR"
+	}
+	return strings.Join(labels, "+")
 }
 
 func parseSource(s string) string {
@@ -172,7 +305,7 @@ func isNonGroupWord(w string) bool {
 func Score(r ParsedRelease, prefs QualityPrefs) int {
 	score := 0
 	score += resolutionScore(r.Resolution, prefs.TargetResolution)
-	score += hdrBonus(r.HDR, prefs.PreferHDR, r.Resolution)
+	score += hdrScore(r, prefs)
 	score += sourceScore(r.Source, prefs.SourcePriority)
 	score += codecScore(r.Codec, prefs.CodecPriority)
 	score += groupBonus(r.ReleaseGroup, prefs.PreferredGroups)
@@ -225,6 +358,24 @@ func hdrBonus(hasHDR, prefer bool, resolution int) int {
 		return 50
 	}
 	return 0
+}
+
+// hdrScore applies HDR preferences. When HDRFormats is empty, legacy
+// prefer_hdr behavior is preserved. When configured, supported formats get
+// the normal HDR bonus, releases with only unsupported HDR formats get a heavy
+// penalty, and SDR releases remain neutral.
+func hdrScore(r ParsedRelease, prefs QualityPrefs) int {
+	if len(prefs.HDRFormats) == 0 {
+		return hdrBonus(r.HDR, prefs.PreferHDR, r.Resolution)
+	}
+	formats := r.effectiveHDRFormats()
+	if len(formats) == 0 {
+		return 0
+	}
+	if r.HasHDRFormat(prefs.HDRFormats) {
+		return hdrBonus(true, true, r.Resolution)
+	}
+	return hdrMismatchPenalty
 }
 
 func sourceScore(source string, priority []string) int {

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/pdfrg/wmdl/internal/model"
+	"github.com/pdfrg/wmdl/internal/quality"
 )
 
 type Config struct {
@@ -194,6 +195,7 @@ type QualityConfig struct {
 type MediaQualityConfig struct {
 	Resolution     string   `mapstructure:"resolution"`
 	PreferHDR      bool     `mapstructure:"prefer_hdr"`
+	HDRFormats     []string `mapstructure:"hdr_formats"`
 	SourcePriority []string `mapstructure:"source_priority"`
 	CodecPriority  []string `mapstructure:"codec_priority"`
 }
@@ -629,6 +631,21 @@ func (c *Config) Validate() error {
 		errs = append(errs, "media_types.anime.lookback_weeks must be >= 0")
 	}
 
+	for _, mt := range []struct {
+		label   string
+		formats []string
+	}{
+		{"quality.movies.hdr_formats", c.Quality.Movies.HDRFormats},
+		{"quality.tv.hdr_formats", c.Quality.TV.HDRFormats},
+		{"quality.anime.hdr_formats", c.Quality.Anime.HDRFormats},
+	} {
+		for _, f := range mt.formats {
+			if !quality.IsValidHDRFormat(f) {
+				errs = append(errs, fmt.Sprintf("%s contains invalid format %q (valid: %s)", mt.label, f, strings.Join(quality.ValidHDRFormats, ", ")))
+			}
+		}
+	}
+
 	switch c.Log.Level {
 	case "debug", "info", "warn", "error", "":
 	default:
@@ -666,10 +683,12 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("quality.movies.resolution", "2160p")
 	v.SetDefault("quality.movies.prefer_hdr", true)
+	v.SetDefault("quality.movies.hdr_formats", []string{})
 	v.SetDefault("quality.movies.source_priority", []string{"bluray", "web-dl", "webrip"})
 	v.SetDefault("quality.movies.codec_priority", []string{"h265", "h264", "av1"})
 	v.SetDefault("quality.tv.resolution", "1080p")
 	v.SetDefault("quality.tv.prefer_hdr", false)
+	v.SetDefault("quality.tv.hdr_formats", []string{})
 	v.SetDefault("quality.tv.source_priority", []string{"bluray", "web-dl", "webrip"})
 	v.SetDefault("quality.tv.codec_priority", []string{"h265", "h264", "av1"})
 	v.SetDefault("prowlarr.timeout", 120)
@@ -729,6 +748,7 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("quality.anime.resolution", "1080p")
 	v.SetDefault("quality.anime.prefer_hdr", false)
+	v.SetDefault("quality.anime.hdr_formats", []string{})
 	v.SetDefault("quality.anime.source_priority", []string{"bluray", "web-dl", "webrip"})
 	v.SetDefault("quality.anime.codec_priority", []string{"h265", "h264", "av1"})
 

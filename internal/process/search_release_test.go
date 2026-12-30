@@ -81,6 +81,42 @@ func TestMovieSearchQueries(t *testing.T) {
 	}
 }
 
+func TestHDRFallbackKeywords(t *testing.T) {
+	tests := []struct {
+		name    string
+		formats []string
+		want    []string
+	}{
+		{"none", nil, nil},
+		{"hdr10", []string{"hdr10"}, []string{"HDR10"}},
+		{"hdr10plus", []string{"hdr10plus"}, []string{"HDR10+", "HDR10Plus"}},
+		{"dolby vision", []string{"dolby_vision"}, []string{"DV", "Dolby Vision"}},
+		{"hlg", []string{"hlg"}, []string{"HLG"}},
+		{"dedupe across formats", []string{"hdr10", "hdr10plus", "dolby_vision"}, []string{"HDR10", "HDR10+", "HDR10Plus", "DV", "Dolby Vision"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, hdrFallbackKeywords(tt.formats))
+		})
+	}
+}
+
+func TestMovieHDRFallbackQueries(t *testing.T) {
+	queries := movieHDRFallbackQueries("The Matrix", 1999, "2160p", []string{"dolby_vision"})
+	assert.Equal(t, []string{"The Matrix 1999 2160p DV", "The Matrix 1999 2160p Dolby Vision"}, queries)
+
+	queries = movieHDRFallbackQueries("The Matrix", 0, "2160p", []string{"hdr10"})
+	assert.Equal(t, []string{"The Matrix 2160p HDR10"}, queries)
+}
+
+func TestTVHDRFallbackQueries(t *testing.T) {
+	queries := tvHDRFallbackQueries("Show", 2, "2160p", false, []string{"hdr10plus"})
+	assert.Equal(t, []string{"Show S02 complete 2160p HDR10+", "Show S02 complete 2160p HDR10Plus"}, queries)
+
+	queries = tvHDRFallbackQueries("Show Final Season", 1, "2160p", true, []string{"hlg"})
+	assert.Equal(t, []string{"Show Final Season 2160p HLG"}, queries)
+}
+
 func TestTVSearchQueries(t *testing.T) {
 	t.Run("season included", func(t *testing.T) {
 		queries := tvSearchQueries("Show", 2, "1080p", "720p", false)

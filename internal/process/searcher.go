@@ -112,8 +112,21 @@ func (s *Searcher) SearchMovie(ctx context.Context, query string) error {
 		return nil
 	}
 
+	preferredIDs := s.prowl.PreferredIndexerIDs(search.CatMovie)
 	exact, _ := quality.PartitionReleases(releases, query, s.year, 0, "movie")
-	prefs := qualityPrefs(s.cfg, "movie", s.prowl.PreferredIndexerIDs(search.CatMovie))
+	prefs := qualityPrefs(s.cfg, "movie", preferredIDs)
+	if len(prefs.HDRFormats) > 0 && !quality.AnyMatchesHDRFormats(exact, prefs.HDRFormats) {
+		s.log.Info().Strs("formats", prefs.HDRFormats).Msg("no configured HDR formats found; running HDR keyword fallback search")
+		for _, kw := range hdrFallbackKeywords(prefs.HDRFormats) {
+			fb, err := s.prowl.SearchMovies(ctx, sanitizeSearchQuery(query+" "+kw))
+			if err != nil {
+				s.log.Warn().Err(err).Str("keyword", kw).Msg("hdr fallback search failed")
+				continue
+			}
+			fbExact, _ := quality.PartitionReleases(fb, query, s.year, 0, "movie")
+			exact = mergeReleases(exact, fbExact, preferredIDs)
+		}
+	}
 	top := quality.SortAndTop(exact, prefs, s.cfg.ShowTopN)
 	if len(top) == 0 {
 		fmt.Fprintf(os.Stderr, "  No matching releases found.\n")
@@ -212,8 +225,27 @@ func (s *Searcher) SearchTV(ctx context.Context, query string, isAnime bool) err
 		if isAnime {
 			cat = search.CatAnime
 		}
-		prefs := qualityPrefs(s.cfg, "tv", s.prowl.PreferredIndexerIDs(cat))
+		preferredIDs := s.prowl.PreferredIndexerIDs(cat)
+		prefs := qualityPrefs(s.cfg, "tv", preferredIDs)
 		exact, _ := quality.PartitionReleases(prowlReleases, seasonLabel, s.year, season, "tv")
+		if len(prefs.HDRFormats) > 0 && !quality.AnyMatchesHDRFormats(exact, prefs.HDRFormats) {
+			s.log.Info().Strs("formats", prefs.HDRFormats).Str("season", seasonLabel).Msg("no configured HDR formats found; running HDR keyword fallback search")
+			for _, kw := range hdrFallbackKeywords(prefs.HDRFormats) {
+				fbQuery := sanitizeSearchQuery(seasonLabel + " " + kw)
+				var fb []quality.ParsedRelease
+				if isAnime {
+					fb, err = s.prowl.SearchAnime(ctx, fbQuery)
+				} else {
+					fb, err = s.prowl.SearchTV(ctx, fbQuery)
+				}
+				if err != nil {
+					s.log.Warn().Err(err).Str("keyword", kw).Msg("hdr fallback search failed")
+					continue
+				}
+				fbExact, _ := quality.PartitionReleases(fb, seasonLabel, s.year, season, "tv")
+				exact = mergeReleases(exact, fbExact, preferredIDs)
+			}
+		}
 		top := quality.SortAndTop(exact, prefs, s.cfg.ShowTopN)
 		if len(top) == 0 {
 			fmt.Fprintf(os.Stderr, "  No matching releases.\n")
@@ -780,6 +812,7 @@ func qualityPrefs(cfg *config.Config, mt string, preferredIDs []int) quality.Qua
 	return quality.QualityPrefs{
 		TargetResolution:    res,
 		PreferHDR:           qc.PreferHDR,
+		HDRFormats:          qc.HDRFormats,
 		SourcePriority:      qc.SourcePriority,
 		CodecPriority:       qc.CodecPriority,
 		PreferredGroups:     cfg.PreferredGroups,

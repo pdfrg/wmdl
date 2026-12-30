@@ -1,6 +1,9 @@
 package quality
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestParseCodec(t *testing.T) {
 	tests := []struct {
@@ -228,6 +231,57 @@ func TestParseSource(t *testing.T) {
 			got := Parse(tt.raw).Source
 			if got != tt.want {
 				t.Errorf("Parse(%q).Source = %q, want %q", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseHDRFormats(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want []string
+	}{
+		{"Movie.2025.1080p.HDRip.x264-GROUP", nil},
+		{"Movie.2025.1080p.DVDRip.x264-GROUP", nil},
+		{"Show.1080p.WEB-DL.x264", nil},
+		{"Movie.2025.2160p.WEB-DL.DV.HDR10.HEVC-GROUP", []string{HDRFormatDolbyVision, HDRFormatHDR10}},
+		{"Movie.2025.2160p.WEB-DL.DV.HEVC-GROUP", []string{HDRFormatDolbyVision}},
+		{"Show.2160p.WEB-DL.DoVi.HEVC-GROUP", []string{HDRFormatDolbyVision}},
+		{"Show.2160p.WEB-DL.DolbyVision.HEVC-GROUP", []string{HDRFormatDolbyVision}},
+		{"Show.2160p.WEB-DL.HDR.x265", []string{HDRFormatHDR10}},
+		{"Show.2160p.WEB-DL.HDR10.x265", []string{HDRFormatHDR10}},
+		{"Show.2160p.WEB-DL.HDR10+.x265", []string{HDRFormatHDR10Plus, HDRFormatHDR10}},
+		{"Show.2160p.WEB-DL.HDR10Plus.x265", []string{HDRFormatHDR10Plus, HDRFormatHDR10}},
+		{"Show.2160p.WEB-DL.DV.HDR10Plus.HEVC", []string{HDRFormatDolbyVision, HDRFormatHDR10Plus, HDRFormatHDR10}},
+		{"Show.2160p.WEB-DL.HLG.x265", []string{HDRFormatHLG}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			got := Parse(tt.raw).HDRFormats
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Parse(%q).HDRFormats = %v, want %v", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHDRLabel(t *testing.T) {
+	tests := []struct {
+		name string
+		r    ParsedRelease
+		want string
+	}{
+		{"none", ParsedRelease{}, ""},
+		{"legacy hdr bool", ParsedRelease{HDR: true}, "HDR"},
+		{"hdr10", ParsedRelease{HDRFormats: []string{HDRFormatHDR10}}, "HDR10"},
+		{"hdr10 plus omits implied hdr10", ParsedRelease{HDRFormats: []string{HDRFormatHDR10Plus, HDRFormatHDR10}}, "HDR10+"},
+		{"dv hdr10", ParsedRelease{HDRFormats: []string{HDRFormatDolbyVision, HDRFormatHDR10}}, "DV+HDR10"},
+		{"hlg", ParsedRelease{HDRFormats: []string{HDRFormatHLG}}, "HLG"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.r.HDRLabel(); got != tt.want {
+				t.Errorf("HDRLabel() = %q, want %q", got, tt.want)
 			}
 		})
 	}

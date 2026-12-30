@@ -255,6 +255,7 @@ func buildQualityPrefs(cfg *config.Config, mediaType model.MediaType, preferredI
 	return quality.QualityPrefs{
 		TargetResolution:    res,
 		PreferHDR:           qc.PreferHDR,
+		HDRFormats:          qc.HDRFormats,
 		SourcePriority:      qc.SourcePriority,
 		CodecPriority:       qc.CodecPriority,
 		PreferredGroups:     cfg.PreferredGroups,

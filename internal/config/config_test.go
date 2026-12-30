@@ -342,6 +342,33 @@ func TestValidateBooks(t *testing.T) {
 	})
 }
 
+func TestValidateHDRFormats(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.Quality.Movies.HDRFormats = []string{"hdr10", "hdr10plus", "dolby_vision", "HLG"}
+		assert.NoError(t, cfg.Validate())
+	})
+
+	cases := []struct {
+		name  string
+		tweak func(cfg *Config)
+		err   string
+	}{
+		{"movies invalid", func(cfg *Config) { cfg.Quality.Movies.HDRFormats = []string{"dolby"} }, "quality.movies.hdr_formats"},
+		{"tv invalid", func(cfg *Config) { cfg.Quality.TV.HDRFormats = []string{"hdr10++"} }, "quality.tv.hdr_formats"},
+		{"anime invalid", func(cfg *Config) { cfg.Quality.Anime.HDRFormats = []string{"hdr"} }, "quality.anime.hdr_formats"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validConfig()
+			tt.tweak(&cfg)
+			err := cfg.Validate()
+			assert.ErrorContains(t, err, tt.err)
+			assert.ErrorContains(t, err, "hdr10, hdr10plus, dolby_vision, hlg")
+		})
+	}
+}
+
 func TestValidateLogLevel(t *testing.T) {
 	t.Run("invalid", func(t *testing.T) {
 		cfg := validConfig()

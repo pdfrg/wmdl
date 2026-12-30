@@ -28,11 +28,14 @@ func (e *Executor) searchRelease(ctx context.Context, title *model.Title, stripp
 
 	resKeyword := resolutionSearchKeyword(resCfg.Resolution)
 	fallbackRes := fallbackResolution(resKeyword)
+	hdrFormats := resCfg.HDRFormats
+
+	isTV := title.MediaType == model.MediaTypeTV || title.MediaType == model.MediaTypeAnime
+	lower := strings.ToLower(title.Title)
+	skipSeason := isTV && season == 1 && (strings.Contains(lower, "final season") || strings.Contains(lower, "last season"))
 
 	var queries []string
-	if title.MediaType == model.MediaTypeTV || title.MediaType == model.MediaTypeAnime {
-		lower := strings.ToLower(title.Title)
-		skipSeason := season == 1 && (strings.Contains(lower, "final season") || strings.Contains(lower, "last season"))
+	if isTV {
 		queries = tvSearchQueries(stripped, season, resKeyword, fallbackRes, skipSeason)
 	} else {
 		queries = movieSearchQueries(stripped, title.Year, resKeyword)
@@ -76,7 +79,7 @@ func (e *Executor) searchRelease(ctx context.Context, title *model.Title, stripp
 				exactPool = mergeReleases(exactPool, exact, preferredIDs)
 				fuzzyPool = mergeReleases(fuzzyPool, fuzzy, preferredIDs)
 				e.log.Debug().Msgf("→ %d exact, %d fuzzy (exact total: %d)", len(exact), len(fuzzy), len(exactPool))
-				if len(exactPool) >= 10 {
+				if len(exactPool) >= 10 && (len(hdrFormats) == 0 || quality.AnyMatchesHDRFormats(exactPool, hdrFormats)) {
 					return exactPool, nil
 				}
 			}
@@ -102,8 +105,63 @@ func (e *Executor) searchRelease(ctx context.Context, title *model.Title, stripp
 			exactPool = mergeReleases(exactPool, exact, preferredIDs)
 			fuzzyPool = mergeReleases(fuzzyPool, fuzzy, preferredIDs)
 			e.log.Debug().Msgf("→ %d exact, %d fuzzy (exact total: %d)", len(exact), len(fuzzy), len(exactPool))
-			if len(exactPool) >= 10 {
+			if len(exactPool) >= 10 && (len(hdrFormats) == 0 || quality.AnyMatchesHDRFormats(exactPool, hdrFormats)) {
 				return exactPool, nil
+			}
+		}
+	}
+
+	if len(hdrFormats) > 0 &&
+		!quality.AnyMatchesHDRFormats(exactPool, hdrFormats) &&
+		!quality.AnyMatchesHDRFormats(fuzzyPool, hdrFormats) {
+		var fallbackQueries []string
+		if isTV {
+			fallbackQueries = tvHDRFallbackQueries(stripped, season, resKeyword, skipSeason, hdrFormats)
+		} else {
+			fallbackQueries = movieHDRFallbackQueries(stripped, title.Year, resKeyword, hdrFormats)
+		}
+		if len(fallbackQueries) > 0 {
+			e.log.Info().Strs("formats", hdrFormats).Strs("queries", fallbackQueries).Msg("no configured HDR formats found; running HDR keyword fallback search")
+			if len(preferredIDs) > 0 {
+				for _, cats := range animeCatSets {
+					for i, q := range fallbackQueries {
+						e.log.Info().Msgf("[hdr %d/%d] preferred (cats=%v): %s", i+1, len(fallbackQueries), cats, q)
+						results, err := e.prowl.Search(ctx, search.SearchParams{
+							Query:      q,
+							Type:       searchType,
+							IndexerIDs: preferredIDs,
+							Limit:      50,
+							Categories: cats,
+						})
+						if err != nil {
+							e.log.Warn().Err(err).Str("query", q).Msg("hdr preferred indexer search failed")
+							break
+						}
+						exact, fuzzy := quality.PartitionReleases(results, sanitized, title.Year, season, string(title.MediaType))
+						exactPool = mergeReleases(exactPool, exact, preferredIDs)
+						fuzzyPool = mergeReleases(fuzzyPool, fuzzy, preferredIDs)
+						e.log.Debug().Msgf("→ hdr fallback %d exact, %d fuzzy (exact total: %d)", len(exact), len(fuzzy), len(exactPool))
+					}
+				}
+			}
+			for _, cats := range allCatSets {
+				for i, q := range fallbackQueries {
+					e.log.Info().Msgf("[hdr %d/%d] searching all (cats=%v): %s", i+1, len(fallbackQueries), cats, q)
+					results, err := e.prowl.Search(ctx, search.SearchParams{
+						Query:      q,
+						Type:       searchType,
+						Limit:      50,
+						Categories: cats,
+					})
+					if err != nil {
+						e.log.Warn().Err(err).Str("query", q).Msg("hdr fallback prowlarr search failed")
+						continue
+					}
+					exact, fuzzy := quality.PartitionReleases(results, sanitized, title.Year, season, string(title.MediaType))
+					exactPool = mergeReleases(exactPool, exact, preferredIDs)
+					fuzzyPool = mergeReleases(fuzzyPool, fuzzy, preferredIDs)
+					e.log.Debug().Msgf("→ hdr fallback %d exact, %d fuzzy (exact total: %d)", len(exact), len(fuzzy), len(exactPool))
+				}
 			}
 		}
 	}
@@ -189,4 +247,55 @@ func fallbackResolution(res string) string {
 		return "480p"
 	}
 	return ""
+}
+
+// hdrFallbackKeywords returns search keywords for the configured HDR formats.
+func hdrFallbackKeywords(formats []string) []string {
+	var keywords []string
+	seen := make(map[string]bool)
+	add := func(kw string) {
+		if !seen[kw] {
+			seen[kw] = true
+			keywords = append(keywords, kw)
+		}
+	}
+	for _, f := range formats {
+		switch strings.ToLower(strings.TrimSpace(f)) {
+		case quality.HDRFormatHDR10:
+			add("HDR10")
+		case quality.HDRFormatHDR10Plus:
+			add("HDR10+")
+			add("HDR10Plus")
+		case quality.HDRFormatDolbyVision:
+			add("DV")
+			add("Dolby Vision")
+		case quality.HDRFormatHLG:
+			add("HLG")
+		}
+	}
+	return keywords
+}
+
+func movieHDRFallbackQueries(title string, year int, res string, formats []string) []string {
+	base := fmt.Sprintf("%s %s", title, res)
+	if year > 0 {
+		base = fmt.Sprintf("%s %d %s", title, year, res)
+	}
+	var queries []string
+	for _, kw := range hdrFallbackKeywords(formats) {
+		queries = append(queries, sanitizeSearchQuery(base+" "+kw))
+	}
+	return queries
+}
+
+func tvHDRFallbackQueries(stripped string, season int, res string, skipSeason bool, formats []string) []string {
+	base := fmt.Sprintf("%s %s", stripped, res)
+	if !skipSeason {
+		base = fmt.Sprintf("%s S%02d complete %s", stripped, season, res)
+	}
+	var queries []string
+	for _, kw := range hdrFallbackKeywords(formats) {
+		queries = append(queries, sanitizeSearchQuery(base+" "+kw))
+	}
+	return queries
 }

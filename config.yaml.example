@@ -165,18 +165,23 @@ quality:
   movies:
     resolution: "2160p"             # target: 2160p, 1080p, 720p
     prefer_hdr: true                # bonus for HDR at target resolution
+    # Supported HDR formats (empty = neutral, no format filtering/preference).
+    # Valid: hdr10, hdr10plus, dolby_vision, hlg. HDR10+ implies HDR10 base.
+    hdr_formats: []
     source_priority: ["bluray", "web-dl", "webrip"]
     # h265 matches x265 and hevc; h264 matches x264
     codec_priority: ["h265", "h264", "av1"]
   tv:
     resolution: "1080p"
     prefer_hdr: false
+    hdr_formats: []
     source_priority: ["bluray", "web-dl", "webrip"]
     # h265 matches x265 and hevc; h264 matches x264
     codec_priority: ["h265", "h264", "av1"]
   anime:
     resolution: "1080p"
     prefer_hdr: false
+    hdr_formats: []
     source_priority: ["bluray", "web-dl", "webrip"]
     # h265 matches x265 and hevc; h264 matches x264
     codec_priority: ["h265", "h264", "av1"]

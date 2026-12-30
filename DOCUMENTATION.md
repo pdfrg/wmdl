@@ -340,6 +340,7 @@ quality:
   movies:
     resolution: "2160p"           # target: 2160p, 1080p, 720p
     prefer_hdr: true
+    hdr_formats: []               # supported formats; empty = neutral
     source_priority: ["bluray", "web-dl", "webrip"]
     codec_priority: ["h265", "h264", "av1"]
 ```
@@ -351,9 +352,24 @@ quality:
   anime:
     resolution: "1080p"
     prefer_hdr: false
+    hdr_formats: []
     source_priority: ["bluray", "web-dl", "webrip"]
     codec_priority: ["h265", "h264", "av1"]
 ```
+
+**HDR formats:** `hdr_formats` is a per-media list of formats your display
+supports: `hdr10`, `hdr10plus`, `dolby_vision`, `hlg`. Leave it empty to keep
+HDR neutral (no format filtering or penalties; `prefer_hdr` still gives a bonus
+for HDR at 2160p). When configured:
+
+- Releases with any supported format get the HDR bonus at 2160p.
+- Releases with only unsupported HDR formats are heavily penalized, so SDR or
+  supported HDR wins, but unsupported HDR remains a last-resort fallback.
+- SDR releases remain valid and unpenalized.
+- HDR10+ implies an HDR10 base layer (`hdr_formats: ["hdr10"]` accepts HDR10+),
+  and `DV HDR10` implies both formats. Bare `DV` is treated as Dolby Vision only.
+- If normal searches find no releases matching the configured formats, wmdl runs
+  an extra keyword fallback search for those formats (e.g. `DV`, `HDR10+`).
 
 **Music:**
 ```yaml

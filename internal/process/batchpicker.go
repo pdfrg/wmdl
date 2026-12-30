@@ -328,10 +328,7 @@ func (bp *BatchPicker) detailView() tea.View {
 		if r.Resolution > 0 {
 			resStr = fmt.Sprintf("%dp", r.Resolution)
 		}
-		hdrStr := ""
-		if r.HDR {
-			hdrStr = "HDR"
-		}
+		hdrStr := r.HDRLabel()
 
 		attrs := fmt.Sprintf("%-*s ┃ %-*s ┃ %-*s ┃ %-*s ┃ %-*s ┃ %-*s",
 			cw.resolution, resStr,
@@ -389,10 +386,7 @@ func computeColWidths(releases []quality.ParsedRelease) colWidths {
 		if w := len(fmt.Sprintf("%dp", r.Resolution)); w > cw.resolution {
 			cw.resolution = w
 		}
-		hdrStr := ""
-		if r.HDR {
-			hdrStr = "HDR"
-		}
+		hdrStr := r.HDRLabel()
 		if len(hdrStr) > cw.hdr {
 			cw.hdr = len(hdrStr)
 		}
