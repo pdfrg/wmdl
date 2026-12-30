@@ -20,6 +20,9 @@ func (r *Runner) browserUnavailable() string {
 
 func (r *Runner) buildProviders(wantMovie, wantTV, wantAnime, wantMusic, wantBooks bool) ([]ReleaseProvider, error) {
 	providers := []ReleaseProvider{}
+	// Shared across all FlixPatrol providers in this run so movie and TV reuse
+	// overlapping pages instead of hammering Cloudflare twice.
+	flixCache := newFlixPageCache()
 
 	if (wantMovie && r.cfg.MediaTypes.Movies.Enabled) ||
 		(wantTV && r.cfg.MediaTypes.TV.Enabled) {
@@ -104,6 +107,7 @@ func (r *Runner) buildProviders(wantMovie, wantTV, wantAnime, wantMusic, wantBoo
 								continue
 							}
 							fp := NewFlixPatrolProvider(r.debugURL, r.browserCtx)
+							fp.SetPageCache(flixCache)
 							fp.SetMediaTypeFilter(mt)
 							if r.hasTargetWeek {
 								fp.SetWeekRange(sy, sw)

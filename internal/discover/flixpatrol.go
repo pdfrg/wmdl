@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -25,13 +26,45 @@ type FlixPatrolProvider struct {
 	mediaTypeFilter model.MediaType
 	fetchPageFn     func(f *FlixPatrolProvider, page int, windowStart, windowEnd time.Time) ([]flixItem, error)
 	paceFn          func(page int)
+	retryWaitFn     func(attempt int)
+	pageCache       *flixPageCache
 	// paceFn pauses briefly before each page load after the first so we
 	// don't strobe the site with back-to-back navigations.
+}
+
+// flixPageCache shares parsed pages across FlixPatrol providers in one run.
+// Movie (1-week lookback) and TV (8-week lookback) both start at page 1, so
+// without this every page they overlap is fetched twice from Cloudflare.
+type flixPageCache struct {
+	mu    sync.Mutex
+	pages map[int][]flixItem
+}
+
+func newFlixPageCache() *flixPageCache {
+	return &flixPageCache{pages: make(map[int][]flixItem)}
+}
+
+func (c *flixPageCache) get(page int) ([]flixItem, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	items, ok := c.pages[page]
+	return items, ok
+}
+
+func (c *flixPageCache) set(page int, items []flixItem) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pages[page] = append([]flixItem(nil), items...)
+}
+
+func (f *FlixPatrolProvider) SetPageCache(c *flixPageCache) {
+	f.pageCache = c
 }
 
 var (
 	_ ReleaseProvider = (*FlixPatrolProvider)(nil)
 	_ WeekSettable    = (*FlixPatrolProvider)(nil)
+	_ FailureKeyed    = (*FlixPatrolProvider)(nil)
 )
 
 func NewFlixPatrolProvider(debugURL string, allocCtx context.Context) *FlixPatrolProvider {
@@ -54,6 +87,16 @@ func (f *FlixPatrolProvider) SetWeekRange(year, week int) {
 	f.targetYear = year
 	f.targetWeek = week
 	f.hasTargetWeek = true
+}
+
+// FailureKey scopes scrape failures to the media type this instance filters,
+// so a movie failure doesn't annotate the successful TV FlixPatrol source (or
+// vice versa). Generic browser-unavailable failures still use "flixpatrol".
+func (f *FlixPatrolProvider) FailureKey() string {
+	if f.mediaTypeFilter != "" {
+		return "flixpatrol " + string(f.mediaTypeFilter)
+	}
+	return "flixpatrol"
 }
 
 type flixItem struct {
@@ -93,24 +136,36 @@ func (f *FlixPatrolProvider) Scrape() ([]ScrapedItem, error) {
 	endStr := streamTue.Format("Jan 2")
 	log.Info().Msgf("FlixPatrol target: %s – %s", startStr, endStr)
 
-	// Pacing defaults on only when a real browser is attached (allocCtx
-	// non-nil) so unit tests with stubbed fetchPageFn stay fast. Each page
-	// still gets a fresh tab: sharing one tab across navigations made every
-	// Navigate wait ~2min for the full page load event (Cloudflare
+	// Pacing/retry defaults turn on only when a real browser is attached
+	// (allocCtx non-nil) so unit tests with stubbed fetchPageFn stay fast.
+	// Each page gets a fresh tab: sharing one tab across navigations made
+	// every Navigate wait ~2min for the full page load event (Cloudflare
 	// tarpitting the reused session), while fresh tabs load fast.
-	if f.allocCtx != nil && f.paceFn == nil {
-		f.paceFn = paceFlixPage
+	if f.allocCtx != nil {
+		if f.paceFn == nil {
+			f.paceFn = paceFlixPage
+		}
+		if f.retryWaitFn == nil {
+			f.retryWaitFn = waitFlixRetry
+		}
 	}
 
 	var allItems []flixItem
 	var rawRows int
 pageLoop:
 	for page := 1; page <= 30; page++ {
-		// Human-like pause between page loads (skipped before page 1).
-		if page > 1 && f.paceFn != nil {
-			f.paceFn(page)
+		var items []flixItem
+		var err error
+		if f.pageCache != nil {
+			if cached, ok := f.pageCache.get(page); ok {
+				items = cached
+				log.Debug().Str("provider", "flixpatrol").Msgf("page %d served from run cache", page)
+			} else {
+				items, err = f.fetchPageWithRetries(page, streamStart, streamTue)
+			}
+		} else {
+			items, err = f.fetchPageWithRetries(page, streamStart, streamTue)
 		}
-		items, err := f.fetchPageFn(f, page, streamStart, streamTue)
 		if err != nil {
 			// A failure on the first page means the site (or our browser
 			// session) is unavailable, so surface it as a scrape error rather
@@ -122,21 +177,6 @@ pageLoop:
 			}
 			log.Warn().Err(err).Msgf("FlixPatrol page %d failed", page)
 			continue
-		}
-		// An empty parse on page 1 almost always means the page hadn't
-		// finished rendering (or a challenge page slipped through), not
-		// an empty calendar — retry once before giving up, and fail
-		// loudly rather than reporting a silent zero.
-		if page == 1 && len(items) == 0 {
-			log.Warn().Msg("FlixPatrol page 1 parsed 0 rows, retrying once")
-			retryItems, retryErr := f.fetchPageFn(f, page, streamStart, streamTue)
-			if retryErr != nil {
-				return nil, fmt.Errorf("flixpatrol page %d retry: %w", page, retryErr)
-			}
-			items = retryItems
-			if len(items) == 0 {
-				return nil, fmt.Errorf("flixpatrol page 1: empty parse after retry (0 rows, possible challenge/incomplete load)")
-			}
 		}
 		if len(items) == 0 {
 			break
@@ -199,6 +239,39 @@ pageLoop:
 	return results, nil
 }
 
+// fetchPageWithRetries fetches one page, pacing between pages and retrying a
+// failed (or page-1 empty) parse once before giving up. Successful non-empty
+// pages are stored in the shared run cache.
+func (f *FlixPatrolProvider) fetchPageWithRetries(page int, streamStart, streamTue time.Time) ([]flixItem, error) {
+	// Human-like pause between real page loads (skipped before page 1).
+	if page > 1 && f.paceFn != nil {
+		f.paceFn(page)
+	}
+
+	const attempts = 2
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if attempt > 1 && f.retryWaitFn != nil {
+			f.retryWaitFn(attempt - 1)
+		}
+		items, err := f.fetchPageFn(f, page, streamStart, streamTue)
+		if err == nil {
+			if page == 1 && len(items) == 0 {
+				lastErr = fmt.Errorf("empty parse after %d attempt(s) (0 rows, possible challenge/incomplete load)", attempt)
+				log.Warn().Msgf("FlixPatrol page 1 parsed 0 rows (attempt %d/%d)", attempt, attempts)
+				continue
+			}
+			if len(items) > 0 && f.pageCache != nil {
+				f.pageCache.set(page, items)
+			}
+			return items, nil
+		}
+		lastErr = err
+		log.Warn().Err(err).Msgf("FlixPatrol page %d failed (attempt %d/%d)", page, attempt, attempts)
+	}
+	return nil, lastErr
+}
+
 func (f *FlixPatrolProvider) fetchPage(page int, windowStart, windowEnd time.Time) ([]flixItem, error) {
 	// Each page gets a fresh tab: sharing one tab across navigations made
 	// every Navigate wait ~2min for the full page load event, while fresh
@@ -225,10 +298,7 @@ func (f *FlixPatrolProvider) fetchPage(page int, windowStart, windowEnd time.Tim
 	pageStart := time.Now()
 	url := fmt.Sprintf("https://flixpatrol.com/calendar/new/titles/streaming/right-now/%d/", page)
 	log.Debug().Str("provider", "flixpatrol").Msgf("navigating to page %d", page)
-	if err := chromedp.Run(pageCtx,
-		chromedp.Navigate(url),
-		chromedp.WaitReady("body"),
-	); err != nil {
+	if err := navigateNoWait(pageCtx, url); err != nil {
 		return nil, fmt.Errorf("navigating to page %d: %w", page, err)
 	}
 	navElapsed := time.Since(pageStart)
@@ -260,6 +330,14 @@ const (
 func paceFlixPage(page int) {
 	d := flixPaceMin + time.Duration(rand.Int63n(int64(flixPaceJit)))
 	log.Debug().Str("provider", "flixpatrol").Msgf("pacing %v before page %d", d.Round(time.Second), page)
+	time.Sleep(d)
+}
+
+// waitFlixRetry pauses before retrying a failed page. A short pause gives
+// Cloudflare tarpitting a chance to clear without stalling the run for minutes.
+func waitFlixRetry(_ int) {
+	d := 5 * time.Second
+	log.Debug().Str("provider", "flixpatrol").Msgf("waiting %v before retry", d)
 	time.Sleep(d)
 }
 

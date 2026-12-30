@@ -336,20 +336,17 @@ func (p *BookshopProvider) fetchPage(url string) (string, error) {
 	defer pageCancel()
 
 	log.Info().Str("provider", "bookshop").Msg("navigating to new books page")
-	if err := chromedp.Run(pageCtx,
-		chromedp.Navigate(url),
-		chromedp.WaitReady("body"),
-	); err != nil {
+	if err := navigateNoWait(pageCtx, url); err != nil {
 		return "", fmt.Errorf("navigating to %s: %w", url, err)
 	}
 
 	// Wait for Cloudflare challenge to pass (title will be "Just a moment..." initially)
-	if err := waitForRealPage(ct, 90*time.Second); err != nil {
+	if err := waitForRealPage(pageCtx, 90*time.Second); err != nil {
 		return "", fmt.Errorf("page load: %w", err)
 	}
 
 	var html string
-	if err := chromedp.Run(ct, chromedp.OuterHTML("html", &html)); err != nil {
+	if err := chromedp.Run(pageCtx, chromedp.OuterHTML("html", &html)); err != nil {
 		return "", fmt.Errorf("getting page HTML: %w", err)
 	}
 

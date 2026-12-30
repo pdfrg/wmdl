@@ -88,6 +88,25 @@ func TestMarkScrapeFailures(t *testing.T) {
 	assert.NotContains(t, sourceNotes, "goodreads blog")
 }
 
+func TestMarkScrapeFailuresPerMediaType(t *testing.T) {
+	r := &Runner{
+		cfg: notificationTestConfig(),
+		failedScrapers: map[string]string{
+			"flixpatrol movie": "navigating to page 1: context deadline exceeded",
+		},
+	}
+	sourceCounts := map[string]int{
+		"flixpatrol movie": 0,
+		"flixpatrol tv":    7,
+	}
+	sourceNotes := make(map[string]string)
+
+	r.markScrapeFailures(sourceCounts, sourceNotes)
+
+	assert.Equal(t, "navigating to page 1: context deadline exceeded", sourceNotes["flixpatrol movie"])
+	assert.NotContains(t, sourceNotes, "flixpatrol tv")
+}
+
 func TestSendNotificationAllFailAlert(t *testing.T) {
 	d := openTestDB(t)
 	ctx := context.Background()

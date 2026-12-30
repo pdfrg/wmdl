@@ -316,7 +316,11 @@ func (r *Runner) Run(ctx context.Context) error {
 		items, err := p.Scrape()
 		if err != nil {
 			r.log.Warn().Err(err).Str("provider", p.Name()).Msg("scrape failed")
-			r.failedScrapers[p.Name()] = err.Error()
+			key := p.Name()
+			if kp, ok := p.(FailureKeyed); ok {
+				key = kp.FailureKey()
+			}
+			r.failedScrapers[key] = err.Error()
 			continue
 		}
 		r.log.Info().Int("count", len(items)).Str("provider", p.Name()).Msg("found items")

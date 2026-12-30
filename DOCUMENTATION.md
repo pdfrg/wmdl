@@ -115,8 +115,13 @@ browser:
   browsers is a safe choice.
 - Interactive Turnstile challenges are solved automatically: when a challenge page
   appears, wmdl locates the challenge widget and clicks its checkbox via the debug
-  protocol. This requires a **headed** browser — do NOT use `--headless` for scheduled
-  runs; Cloudflare blocks headless browsers outright.
+  protocol. Navigation waits only for the new document to commit rather than for the
+  full page load event (which Cloudflare can stall), then polls for the real page and
+  retries a failed first page once. This requires a **headed** browser — do NOT use
+  `--headless` for scheduled runs; Cloudflare blocks headless browsers outright.
+- FlixPatrol reuses fetched pages across the movie and TV lookback passes within a
+  run, so overlapping pages aren't requested twice. Scrape failures are reported per
+  source and media type.
 - **VPN:** some Cloudflare-protected sites refuse VPN exit IPs outright with a
   *"Sorry, you have been blocked / Unable to access"* page. That is not a challenge —
   there is no checkbox to click, and retrying with the same IP never succeeds.

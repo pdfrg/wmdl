@@ -129,8 +129,10 @@ func (p *GoodreadsProvider) scrapeMonth(year, month int) ([]grScrapedBook, error
 	pageURL := fmt.Sprintf("https://www.goodreads.com/book/popular_by_date/%d/%d", year, month)
 
 	// Navigate and wait for initial page load
+	if err := navigateNoWait(scrapeCtx, pageURL); err != nil {
+		return nil, fmt.Errorf("navigate: %w", err)
+	}
 	if err := chromedp.Run(scrapeCtx,
-		chromedp.Navigate(pageURL),
 		chromedp.WaitReady("body"),
 		chromedp.Sleep(3*time.Second),
 	); err != nil {

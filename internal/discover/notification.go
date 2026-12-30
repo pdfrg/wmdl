@@ -400,8 +400,16 @@ func (r *Runner) markScrapeFailures(sourceCounts map[string]int, sourceNotes map
 		return
 	}
 	mark := func(scraper string, mt model.MediaType) {
+		label := sourceDisplayName(scraper, mt)
+		// Prefer a per-instance key (e.g. "flixpatrol movie") so one failed
+		// media type doesn't blame a sibling instance that succeeded. Fall back
+		// to the provider-wide key for browser-unavailable failures.
+		if reason, ok := r.failedScrapers[label]; ok {
+			sourceNotes[label] = sanitizeFailureReason(reason, maxAPIFailureDetail)
+			return
+		}
 		if reason, ok := r.failedScrapers[scraper]; ok {
-			sourceNotes[sourceDisplayName(scraper, mt)] = sanitizeFailureReason(reason, maxAPIFailureDetail)
+			sourceNotes[label] = sanitizeFailureReason(reason, maxAPIFailureDetail)
 		}
 	}
 

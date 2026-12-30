@@ -158,19 +158,16 @@ func (p *AllMusicProvider) fetchPageOnce(url string) (string, error) {
 	defer pageCancel()
 
 	log.Info().Str("provider", "allmusic").Msg("navigating to editors choice page")
-	if err := chromedp.Run(pageCtx,
-		chromedp.Navigate(url),
-		chromedp.WaitReady("body"),
-	); err != nil {
+	if err := navigateNoWait(pageCtx, url); err != nil {
 		return "", fmt.Errorf("navigating to %s: %w", url, err)
 	}
 
-	if err := waitForRealPage(ct, 120*time.Second); err != nil {
+	if err := waitForRealPage(pageCtx, 120*time.Second); err != nil {
 		return "", fmt.Errorf("waiting for real page: %w", err)
 	}
 
 	var html string
-	if err := chromedp.Run(ct, chromedp.OuterHTML("html", &html)); err != nil {
+	if err := chromedp.Run(pageCtx, chromedp.OuterHTML("html", &html)); err != nil {
 		return "", fmt.Errorf("getting page HTML: %w", err)
 	}
 

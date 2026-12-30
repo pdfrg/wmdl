@@ -163,10 +163,7 @@ func (p *AOTYProvider) enrichItems(items []ScrapedItem) {
 			pageCtx, pageCancel := context.WithTimeout(ct, 150*time.Second)
 			defer pageCancel()
 
-			if err := chromedp.Run(pageCtx,
-				chromedp.Navigate(item.AOTYURL),
-				chromedp.WaitReady("body"),
-			); err != nil {
+			if err := navigateNoWait(pageCtx, item.AOTYURL); err != nil {
 				log.Warn().Str("source", "albumoftheyear").Msgf("album page nav failed %s: %v", item.Title, err)
 				return
 			}
@@ -315,10 +312,7 @@ func (p *AOTYProvider) fetchPageOnce(url string) (string, error) {
 	pageCtx, pageCancel := context.WithTimeout(ct, 120*time.Second)
 	defer pageCancel()
 
-	if err := chromedp.Run(pageCtx,
-		chromedp.Navigate(url),
-		chromedp.WaitReady("body"),
-	); err != nil {
+	if err := navigateNoWait(pageCtx, url); err != nil {
 		return "", fmt.Errorf("navigating to %s: %w", url, err)
 	}
 

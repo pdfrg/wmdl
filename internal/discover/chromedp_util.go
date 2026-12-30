@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/rs/zerolog/log"
@@ -25,6 +26,43 @@ func retry(n int, delay time.Duration, fn func() error) error {
 		return nil
 	}
 	return lastErr
+}
+
+// navigateNoWait starts a navigation and waits only until the new document has
+// committed, instead of waiting for the full page load event like
+// chromedp.Navigate does. Cloudflare challenge or tarpitted responses can keep
+// the load event pending far past the timeout, starving waitForRealPage of its
+// chance to poll the DOM or click Turnstile. Callers that need DOM readiness
+// should poll (waitForRealPage) or use WaitReady after this returns.
+func navigateNoWait(ctx context.Context, url string) error {
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		_, _, errorText, _, err := page.Navigate(url).Do(ctx)
+		if err != nil {
+			return err
+		}
+		if errorText != "" {
+			return fmt.Errorf("page load error %s", errorText)
+		}
+		return nil
+	})); err != nil {
+		return err
+	}
+
+	// The CDP command returns as soon as navigation starts; a fresh tab is
+	// still about:blank at that moment. Wait for the new document to commit
+	// so callers don't inspect stale about:blank DOM/title.
+	for {
+		var href string
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`window.location.href`, &href)); err == nil &&
+			href != "" && href != "about:blank" && href != "chrome://newtab/" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for navigation to %s to commit: %w", url, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // maxTurnstileClicks bounds how many times waitForRealPage will attempt to

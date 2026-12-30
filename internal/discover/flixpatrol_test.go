@@ -192,6 +192,116 @@ func TestFlixPatrolScrapeRowsOutsideWindowStillSuccess(t *testing.T) {
 	}
 }
 
+func TestFlixPatrolScrapePage1TransientErrorRetries(t *testing.T) {
+	f := NewFlixPatrolProvider("http://127.0.0.1:9222", nil)
+	f.SetWeekRange(2026, 33)
+
+	streamTue := truncateToDay(tuesdayOfISOWeek(2026, 33))
+	streamStart := truncateToDay(streamTue.AddDate(0, 0, -6))
+	calls := 0
+	f.fetchPageFn = func(_ *FlixPatrolProvider, page int, _, _ time.Time) ([]flixItem, error) {
+		if page > 1 {
+			return nil, nil
+		}
+		calls++
+		if calls == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		return []flixItem{{
+			Title:      "Test",
+			MediaType:  "movie",
+			Date:       streamStart.Format("Jan 2"),
+			IMDbRating: 7.5,
+		}}, nil
+	}
+
+	items, err := f.Scrape()
+	if err != nil {
+		t.Fatalf("transient page 1 failure should retry and recover: %v", err)
+	}
+	if len(items) != 1 || calls != 2 {
+		t.Fatalf("expected 1 item after 2 page-1 calls, got %d items / %d calls", len(items), calls)
+	}
+}
+
+func TestFlixPatrolScrapePage1PersistentErrorFails(t *testing.T) {
+	f := NewFlixPatrolProvider("http://127.0.0.1:9222", nil)
+	f.SetWeekRange(2026, 33)
+
+	fetchErr := errors.New("navigation timeout")
+	calls := 0
+	f.fetchPageFn = func(_ *FlixPatrolProvider, page int, _, _ time.Time) ([]flixItem, error) {
+		calls++
+		return nil, fetchErr
+	}
+
+	_, err := f.Scrape()
+	if !errors.Is(err, fetchErr) {
+		t.Fatalf("expected wrapped fetch error, got: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 page-1 attempts, got %d", calls)
+	}
+}
+
+func TestFlixPatrolScrapeSharesPageCache(t *testing.T) {
+	cache := newFlixPageCache()
+	streamTue := truncateToDay(tuesdayOfISOWeek(2026, 33))
+	streamStart := truncateToDay(streamTue.AddDate(0, 0, -6))
+
+	calls := 0
+	fetch := func(_ *FlixPatrolProvider, page int, _, _ time.Time) ([]flixItem, error) {
+		calls++
+		if page > 1 {
+			return nil, nil
+		}
+		// Pre-window row makes page 1 stop pagination and populate the cache.
+		return []flixItem{{
+			Title:      "Old",
+			MediaType:  "movie",
+			Date:       streamStart.AddDate(0, 0, -1).Format("Jan 2"),
+			IMDbRating: 7.5,
+		}}, nil
+	}
+
+	p1 := NewFlixPatrolProvider("http://127.0.0.1:9222", nil)
+	p1.SetWeekRange(2026, 33)
+	p1.SetPageCache(cache)
+	p1.fetchPageFn = fetch
+	if _, err := p1.Scrape(); err != nil {
+		t.Fatalf("p1.Scrape: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 network fetch for p1, got %d", calls)
+	}
+
+	p2 := NewFlixPatrolProvider("http://127.0.0.1:9222", nil)
+	p2.SetWeekRange(2026, 33)
+	p2.SetPageCache(cache)
+	p2.fetchPageFn = fetch
+	if _, err := p2.Scrape(); err != nil {
+		t.Fatalf("p2.Scrape: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected cached page to avoid extra fetch, got %d total calls", calls)
+	}
+}
+
+func TestFlixPatrolFailureKeyIncludesMediaType(t *testing.T) {
+	f := NewFlixPatrolProvider("http://127.0.0.1:9222", nil)
+	if got := f.FailureKey(); got != "flixpatrol" {
+		t.Fatalf("unfiltered FailureKey = %q, want flixpatrol", got)
+	}
+	f.SetMediaTypeFilter("movie")
+	if got := f.FailureKey(); got != "flixpatrol movie" {
+		t.Fatalf("movie FailureKey = %q, want flixpatrol movie", got)
+	}
+	f.SetMediaTypeFilter("tv")
+	if got := f.FailureKey(); got != "flixpatrol tv" {
+		t.Fatalf("tv FailureKey = %q, want flixpatrol tv", got)
+	}
+}
+
 func TestFlixPatrolScrapePacesBetweenPages(t *testing.T) {
 	f := NewFlixPatrolProvider("http://127.0.0.1:9222", context.Background())
 	f.SetWeekRange(2026, 33)

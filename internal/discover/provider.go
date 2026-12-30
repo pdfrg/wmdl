@@ -23,6 +23,14 @@ type ReleaseProvider interface {
 	Scrape() ([]ScrapedItem, error)
 }
 
+// FailureKeyed is implemented by providers whose per-instance failures should
+// be attributed separately (e.g. FlixPatrol movie vs tv). FailureKey returns
+// the notification source label for that instance. Providers without it are
+// keyed by Name().
+type FailureKeyed interface {
+	FailureKey() string
+}
+
 type WeekSettable interface {
 	SetWeekRange(year, week int)
 }

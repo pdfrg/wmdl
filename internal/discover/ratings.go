@@ -238,8 +238,11 @@ func SearchRTSite(ctx context.Context, allocCtx context.Context, title string, y
 	searchURL := fmt.Sprintf("https://www.rottentomatoes.com/search?search=%s", url.QueryEscape(title))
 
 	var resultsJSON string
+	if err := navigateNoWait(searchCtx, searchURL); err != nil {
+		log.Warn().Err(err).Msg("RT search navigate failed")
+		return ""
+	}
 	if err := chromedp.Run(searchCtx,
-		chromedp.Navigate(searchURL),
 		chromedp.WaitReady("body"),
 		chromedp.Sleep(2*time.Second),
 		chromedp.Evaluate(rtSearchJS, &resultsJSON),
